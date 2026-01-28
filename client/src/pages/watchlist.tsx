@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { TrendingUp, TrendingDown, Activity, AlertCircle } from "lucide-react";
+import { TrendingUp, TrendingDown, Activity, AlertCircle, Zap } from "lucide-react";
 import type { TopMover, KlineData } from "@shared/schema";
 import { ChartModal } from "@/components/chart-modal";
 
@@ -23,6 +23,55 @@ function SignalBadge({ color, symbol }: { color: string; symbol?: string }) {
       <span className={`w-2 h-2 rounded-full mr-1.5 ${color === "GRAY" ? "bg-muted-foreground" : color === "GREEN" ? "bg-emerald-400" : color === "YELLOW" ? "bg-yellow-400" : "bg-red-400"}`} />
       {v.label}
     </Badge>
+  );
+}
+
+function SignalCard({ mover, onClick }: { mover: TopMover; onClick: () => void }) {
+  const changePercent = parseFloat(mover.priceChangePercent);
+  const isPositive = changePercent >= 0;
+  const color = mover.signal.color;
+
+  const bgColors: Record<string, string> = {
+    GREEN: "bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20",
+    YELLOW: "bg-yellow-500/10 border-yellow-500/30 hover:bg-yellow-500/20",
+  };
+
+  return (
+    <Card 
+      className={`${bgColors[color] || "bg-card"} cursor-pointer transition-colors`}
+      onClick={onClick}
+      data-testid={`card-signal-${mover.symbol}`}
+    >
+      <CardContent className="p-3">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-md bg-background/50 flex items-center justify-center">
+              <span className="text-xs font-mono font-bold">
+                {mover.symbol.replace("USDT", "").slice(0, 4)}
+              </span>
+            </div>
+            <div>
+              <div className="font-medium text-sm">{mover.symbol.replace("USDT", "")}</div>
+              <div className="text-xs text-muted-foreground font-mono">
+                ${parseFloat(mover.lastPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+              </div>
+            </div>
+          </div>
+          <div className={`flex items-center gap-1 ${isPositive ? "text-emerald-400" : "text-red-400"}`}>
+            {isPositive ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+            <span className="font-mono text-xs font-medium">
+              {isPositive ? "+" : ""}{changePercent.toFixed(1)}%
+            </span>
+          </div>
+        </div>
+        <SignalBadge color={color} symbol={mover.symbol} />
+        {mover.signal.reasons.length > 0 && (
+          <div className="mt-2 text-xs text-muted-foreground line-clamp-2">
+            {mover.signal.reasons[0]}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -92,11 +141,14 @@ export default function Watchlist() {
   const { data: topMovers, isLoading, error, dataUpdatedAt } = useQuery<TopMover[]>({
     queryKey: ["/api/top-movers"],
     refetchInterval: 8000,
+    staleTime: 5000,
   });
 
   const { data: klineData, isLoading: klineLoading } = useQuery<KlineData>({
     queryKey: ["/api/klines", selectedSymbol],
     enabled: !!selectedSymbol,
+    staleTime: 30000,
+    retry: 2,
   });
 
   const signalCounts = topMovers?.reduce(
@@ -106,6 +158,8 @@ export default function Watchlist() {
     },
     {} as Record<string, number>
   ) || {};
+
+  const readySignals = topMovers?.filter(m => m.signal.color === "GREEN" || m.signal.color === "YELLOW") || [];
 
   return (
     <div className="min-h-screen bg-background p-4 md:p-6">
@@ -129,7 +183,7 @@ export default function Watchlist() {
               <div className="flex items-center gap-2 text-xs">
                 <AlertCircle className="w-4 h-4 text-primary" />
                 <span className="text-muted-foreground">
-                  This is a <strong className="text-foreground">simulation tool</strong>. No real orders are placed. Data from Binance public API for display and strategy simulation only.
+                  This is a <strong className="text-foreground">simulation tool</strong>. Data from Binance testnet API for display and strategy simulation.
                 </span>
               </div>
             </CardContent>
@@ -163,6 +217,29 @@ export default function Watchlist() {
           </Card>
         </div>
 
+        {readySignals.length > 0 && (
+          <Card className="border-primary/30">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-lg flex items-center gap-2">
+                <Zap className="w-5 h-5 text-yellow-400" />
+                Active Signals
+                <Badge variant="outline" className="ml-2">{readySignals.length}</Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-3 pt-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {readySignals.map((mover) => (
+                  <SignalCard
+                    key={mover.symbol}
+                    mover={mover}
+                    onClick={() => setSelectedSymbol(mover.symbol)}
+                  />
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-lg flex items-center gap-2">
@@ -171,7 +248,7 @@ export default function Watchlist() {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <ScrollArea className="h-[calc(100vh-380px)] min-h-[400px]">
+            <ScrollArea className="h-[calc(100vh-500px)] min-h-[300px]">
               {isLoading ? (
                 <LoadingSkeleton />
               ) : error ? (

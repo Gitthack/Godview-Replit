@@ -12,7 +12,7 @@ export const config = {
   pollKlinesSeconds: 15,
   
   cacheTTLTopMs: 60000,
-  cacheTTLKlineMs: 120000,
+  cacheTTLKlineMs: 300000, // 5 minutes for faster response
   cacheTTLExchangeInfoMs: 1800000,
   cacheTTLMarkPriceMs: 8000,
   

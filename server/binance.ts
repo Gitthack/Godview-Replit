@@ -234,10 +234,11 @@ export async function getTopMovers(limit = config.topLimit): Promise<Ticker24h[]
 export async function getKlines(symbol: string, interval = config.interval, klineLimit = 500): Promise<RawKline[]> {
   const cacheKey = `${symbol}-${interval}`;
   
+  // Check cache first - return immediately if available
+  const cached = klineCache.get(cacheKey);
+  if (cached) return cached;
+  
   if (useFallbackData) {
-    const cached = klineCache.get(cacheKey);
-    if (cached) return cached;
-    
     const klines = generateMockKlines(symbol, klineLimit);
     klineCache.set(cacheKey, klines);
     return klines;
@@ -245,23 +246,31 @@ export async function getKlines(symbol: string, interval = config.interval, klin
   
   return klineQueue.add(async () => {
     try {
-      return klineCache.getOrFetch(cacheKey, async () => {
-        const url = `${config.binance.baseUrl}/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${klineLimit}`;
-        const raw = await fetchWithRetry<Array<(string | number)[]>>(url);
-        
-        return raw.map((k) => ({
-          openTime: k[0] as number,
-          open: parseFloat(k[1] as string),
-          high: parseFloat(k[2] as string),
-          low: parseFloat(k[3] as string),
-          close: parseFloat(k[4] as string),
-          volume: parseFloat(k[5] as string),
-          closeTime: k[6] as number,
-        }));
-      });
+      // Double-check cache after queue wait
+      const cachedAfterQueue = klineCache.get(cacheKey);
+      if (cachedAfterQueue) return cachedAfterQueue;
+      
+      const url = `${config.binance.baseUrl}/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${klineLimit}`;
+      const raw = await fetchWithRetry<Array<(string | number)[]>>(url);
+      
+      const klines = raw.map((k) => ({
+        openTime: k[0] as number,
+        open: parseFloat(k[1] as string),
+        high: parseFloat(k[2] as string),
+        low: parseFloat(k[3] as string),
+        close: parseFloat(k[4] as string),
+        volume: parseFloat(k[5] as string),
+        closeTime: k[6] as number,
+      }));
+      
+      klineCache.set(cacheKey, klines);
+      return klines;
     } catch (err) {
+      console.error(`Failed to fetch klines for ${symbol}:`, err);
       useFallbackData = true;
-      return generateMockKlines(symbol, klineLimit);
+      const fallback = generateMockKlines(symbol, klineLimit);
+      klineCache.set(cacheKey, fallback);
+      return fallback;
     }
   });
 }
