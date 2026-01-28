@@ -1,6 +1,7 @@
 export const config = {
   binance: {
-    baseUrl: process.env.BINANCE_BASE_URL || "https://fapi.binance.com",
+    // Use testnet by default as main API is geo-restricted in some regions
+    baseUrl: process.env.BINANCE_BASE_URL || "https://testnet.binancefuture.com",
     apiKey: process.env.BINANCE_API_KEY || "",
   },
   

@@ -45,6 +45,7 @@ const markPriceCache = new TTLCache<Map<string, string>>(config.cacheTTLMarkPric
 const klineQueue = new RateLimitQueue(config.klineFetchRateLimitPerSecond);
 
 let useFallbackData = false;
+let fallbackAttempted = false;
 
 async function fetchWithRetry<T>(url: string, retries = MAX_RETRIES): Promise<T> {
   const controller = new AbortController();
@@ -56,10 +57,18 @@ async function fetchWithRetry<T>(url: string, retries = MAX_RETRIES): Promise<T>
 
     if (!response.ok) {
       if (response.status === 451 || response.status === 403) {
+        console.log(`API geo-restricted (${response.status}), will use fallback data`);
         useFallbackData = true;
         throw new Error(`HTTP ${response.status}: Geo-restricted`);
       }
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    // Successfully fetched - reset fallback flag
+    if (fallbackAttempted) {
+      console.log("API accessible, using live data");
+      useFallbackData = false;
+      fallbackAttempted = false;
     }
 
     return await response.json();
