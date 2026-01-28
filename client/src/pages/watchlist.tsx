@@ -146,6 +146,11 @@ export default function Watchlist() {
 
   const { data: klineData, isLoading: klineLoading } = useQuery<KlineData>({
     queryKey: ["/api/klines", selectedSymbol],
+    queryFn: async () => {
+      const res = await fetch(`/api/klines?symbol=${selectedSymbol}`);
+      if (!res.ok) throw new Error("Failed to fetch klines");
+      return res.json();
+    },
     enabled: !!selectedSymbol,
     staleTime: 30000,
     retry: 2,
