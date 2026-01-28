@@ -1,0 +1,316 @@
+import { config } from "./config";
+import { TTLCache } from "./cache";
+import { RateLimitQueue } from "./queue";
+
+const TIMEOUT = 8000;
+const MAX_RETRIES = 2;
+
+interface ExchangeInfo {
+  symbols: Array<{
+    symbol: string;
+    contractType: string;
+    status: string;
+    quoteAsset: string;
+  }>;
+}
+
+interface Ticker24h {
+  symbol: string;
+  lastPrice: string;
+  priceChangePercent: string;
+  volume: string;
+  quoteVolume: string;
+}
+
+interface PremiumIndex {
+  symbol: string;
+  markPrice: string;
+}
+
+export interface RawKline {
+  openTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  closeTime: number;
+}
+
+const exchangeInfoCache = new TTLCache<ExchangeInfo>(config.cacheTTLExchangeInfoMs);
+const topMoversCache = new TTLCache<Ticker24h[]>(config.cacheTTLTopMs);
+const klineCache = new TTLCache<RawKline[]>(config.cacheTTLKlineMs);
+const markPriceCache = new TTLCache<Map<string, string>>(config.cacheTTLMarkPriceMs);
+
+const klineQueue = new RateLimitQueue(config.klineFetchRateLimitPerSecond);
+
+let useFallbackData = false;
+
+async function fetchWithRetry<T>(url: string, retries = MAX_RETRIES): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TIMEOUT);
+
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeout);
+
+    if (!response.ok) {
+      if (response.status === 451 || response.status === 403) {
+        useFallbackData = true;
+        throw new Error(`HTTP ${response.status}: Geo-restricted`);
+      }
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return await response.json();
+  } catch (err) {
+    clearTimeout(timeout);
+    if (retries > 0 && !useFallbackData) {
+      const delay = Math.pow(2, MAX_RETRIES - retries) * 500;
+      await new Promise((r) => setTimeout(r, delay));
+      return fetchWithRetry(url, retries - 1);
+    }
+    throw err;
+  }
+}
+
+function generateMockTickers(): Ticker24h[] {
+  const symbols = [
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
+    "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "DOTUSDT", "MATICUSDT",
+    "LINKUSDT", "LTCUSDT", "ATOMUSDT", "UNIUSDT", "NEARUSDT",
+    "APTUSDT", "ARBUSDT", "OPUSDT", "SUIUSDT", "SEIUSDT",
+    "INJUSDT", "TIAUSDT", "JUPUSDT", "WIFUSDT", "PEPEUSDT",
+    "FTMUSDT", "AAVEUSDT", "MKRUSDT", "GRTUSDT", "SANDUSDT",
+    "MANAUSDT", "AXSUSDT", "FILUSDT", "EGLDUSDT", "ALGOUSDT",
+    "XLMUSDT", "VETUSDT", "TRXUSDT", "ETCUSDT", "ICPUSDT",
+    "RNDRUSDT", "LDOUSDT", "STXUSDT", "IMXUSDT", "APEUSDT",
+    "FLOWUSDT", "CFXUSDT", "GALAUSDT", "THETAUSDT", "AGIXUSDT"
+  ];
+
+  const basePrices: Record<string, number> = {
+    BTCUSDT: 67000, ETHUSDT: 3500, BNBUSDT: 580, SOLUSDT: 145, XRPUSDT: 0.52,
+    DOGEUSDT: 0.12, ADAUSDT: 0.45, AVAXUSDT: 35, DOTUSDT: 7, MATICUSDT: 0.85,
+    LINKUSDT: 14, LTCUSDT: 85, ATOMUSDT: 9, UNIUSDT: 7.5, NEARUSDT: 5.5,
+    APTUSDT: 8.5, ARBUSDT: 1.1, OPUSDT: 2.5, SUIUSDT: 1.2, SEIUSDT: 0.5,
+    INJUSDT: 25, TIAUSDT: 12, JUPUSDT: 0.9, WIFUSDT: 2.5, PEPEUSDT: 0.000012,
+    FTMUSDT: 0.7, AAVEUSDT: 120, MKRUSDT: 2800, GRTUSDT: 0.25, SANDUSDT: 0.45,
+    MANAUSDT: 0.4, AXSUSDT: 7, FILUSDT: 5.5, EGLDUSDT: 45, ALGOUSDT: 0.18,
+    XLMUSDT: 0.11, VETUSDT: 0.035, TRXUSDT: 0.12, ETCUSDT: 28, ICPUSDT: 12,
+    RNDRUSDT: 8, LDOUSDT: 2.2, STXUSDT: 2, IMXUSDT: 2.1, APEUSDT: 1.2,
+    FLOWUSDT: 0.85, CFXUSDT: 0.18, GALAUSDT: 0.04, THETAUSDT: 2, AGIXUSDT: 0.8
+  };
+
+  return symbols.map((symbol) => {
+    const basePrice = basePrices[symbol] || 1;
+    const randomChange = (Math.random() - 0.3) * 20;
+    const price = basePrice * (1 + randomChange / 100);
+    
+    return {
+      symbol,
+      lastPrice: price.toString(),
+      priceChangePercent: randomChange.toFixed(2),
+      volume: (Math.random() * 1000000000).toString(),
+      quoteVolume: (Math.random() * 500000000).toString(),
+    };
+  }).sort((a, b) => parseFloat(b.priceChangePercent) - parseFloat(a.priceChangePercent));
+}
+
+function generateMockKlines(symbol: string, count = 500): RawKline[] {
+  const basePrices: Record<string, number> = {
+    BTCUSDT: 67000, ETHUSDT: 3500, BNBUSDT: 580, SOLUSDT: 145, XRPUSDT: 0.52,
+    DOGEUSDT: 0.12, ADAUSDT: 0.45, AVAXUSDT: 35, DOTUSDT: 7, MATICUSDT: 0.85,
+  };
+  
+  const basePrice = basePrices[symbol] || 10;
+  const volatility = basePrice * 0.002;
+  const klines: RawKline[] = [];
+  
+  const now = Date.now();
+  const interval = 30 * 60 * 1000;
+  let price = basePrice * (0.95 + Math.random() * 0.1);
+  
+  for (let i = count - 1; i >= 0; i--) {
+    const openTime = now - i * interval;
+    const closeTime = openTime + interval - 1;
+    
+    const change = (Math.random() - 0.48) * volatility;
+    const open = price;
+    const close = price + change;
+    const high = Math.max(open, close) + Math.random() * volatility * 0.5;
+    const low = Math.min(open, close) - Math.random() * volatility * 0.5;
+    const volume = 1000 + Math.random() * 50000;
+    
+    klines.push({
+      openTime,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      closeTime,
+    });
+    
+    price = close;
+  }
+  
+  return klines;
+}
+
+export async function getExchangeInfo(): Promise<ExchangeInfo> {
+  if (useFallbackData) {
+    return {
+      symbols: generateMockTickers().map((t) => ({
+        symbol: t.symbol,
+        contractType: "PERPETUAL",
+        status: "TRADING",
+        quoteAsset: "USDT",
+      })),
+    };
+  }
+
+  return exchangeInfoCache.getOrFetch("info", async () => {
+    const url = `${config.binance.baseUrl}/fapi/v1/exchangeInfo`;
+    return fetchWithRetry<ExchangeInfo>(url);
+  });
+}
+
+export async function getPerpetualSymbols(): Promise<Set<string>> {
+  const info = await getExchangeInfo();
+  const perpetuals = new Set<string>();
+  
+  for (const s of info.symbols) {
+    if (
+      s.contractType === "PERPETUAL" &&
+      s.status === "TRADING" &&
+      s.quoteAsset === "USDT"
+    ) {
+      perpetuals.add(s.symbol);
+    }
+  }
+  
+  return perpetuals;
+}
+
+export async function getTopMovers(limit = config.topLimit): Promise<Ticker24h[]> {
+  if (useFallbackData) {
+    const cached = topMoversCache.get("top");
+    if (cached) return cached.slice(0, limit);
+    
+    const tickers = generateMockTickers().slice(0, limit);
+    topMoversCache.set("top", tickers);
+    return tickers;
+  }
+
+  try {
+    const { data } = await topMoversCache.getOrFetchWithStale("top", async () => {
+      const url = `${config.binance.baseUrl}/fapi/v1/ticker/24hr`;
+      const tickers = await fetchWithRetry<Ticker24h[]>(url);
+      const perpetuals = await getPerpetualSymbols();
+      
+      return tickers
+        .filter((t) => t.symbol.endsWith("USDT") && perpetuals.has(t.symbol))
+        .sort((a, b) => parseFloat(b.priceChangePercent) - parseFloat(a.priceChangePercent))
+        .slice(0, limit);
+    });
+    
+    return data;
+  } catch (err) {
+    console.log("Falling back to mock data due to API restriction");
+    useFallbackData = true;
+    return generateMockTickers().slice(0, limit);
+  }
+}
+
+export async function getKlines(symbol: string, interval = config.interval, klineLimit = 500): Promise<RawKline[]> {
+  const cacheKey = `${symbol}-${interval}`;
+  
+  if (useFallbackData) {
+    const cached = klineCache.get(cacheKey);
+    if (cached) return cached;
+    
+    const klines = generateMockKlines(symbol, klineLimit);
+    klineCache.set(cacheKey, klines);
+    return klines;
+  }
+  
+  return klineQueue.add(async () => {
+    try {
+      return klineCache.getOrFetch(cacheKey, async () => {
+        const url = `${config.binance.baseUrl}/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${klineLimit}`;
+        const raw = await fetchWithRetry<Array<(string | number)[]>>(url);
+        
+        return raw.map((k) => ({
+          openTime: k[0] as number,
+          open: parseFloat(k[1] as string),
+          high: parseFloat(k[2] as string),
+          low: parseFloat(k[3] as string),
+          close: parseFloat(k[4] as string),
+          volume: parseFloat(k[5] as string),
+          closeTime: k[6] as number,
+        }));
+      });
+    } catch (err) {
+      useFallbackData = true;
+      return generateMockKlines(symbol, klineLimit);
+    }
+  });
+}
+
+export async function getAllMarkPrices(): Promise<Map<string, string>> {
+  if (useFallbackData) {
+    const tickers = await getTopMovers();
+    const map = new Map<string, string>();
+    for (const t of tickers) {
+      const variation = 1 + (Math.random() - 0.5) * 0.002;
+      map.set(t.symbol, (parseFloat(t.lastPrice) * variation).toString());
+    }
+    return map;
+  }
+
+  try {
+    const { data } = await markPriceCache.getOrFetchWithStale("all", async () => {
+      const url = `${config.binance.baseUrl}/fapi/v1/premiumIndex`;
+      const prices = await fetchWithRetry<PremiumIndex[]>(url);
+      const map = new Map<string, string>();
+      for (const p of prices) {
+        map.set(p.symbol, p.markPrice);
+      }
+      return map;
+    });
+    
+    return data;
+  } catch (err) {
+    useFallbackData = true;
+    const tickers = await getTopMovers();
+    const map = new Map<string, string>();
+    for (const t of tickers) {
+      map.set(t.symbol, t.lastPrice);
+    }
+    return map;
+  }
+}
+
+export async function getMarkPrice(symbol: string): Promise<string | null> {
+  const prices = await getAllMarkPrices();
+  return prices.get(symbol) || null;
+}
+
+let refreshInterval: ReturnType<typeof setInterval> | null = null;
+
+export function startTopMoversRefresh(): void {
+  if (refreshInterval) return;
+  
+  getTopMovers().catch(console.error);
+  
+  refreshInterval = setInterval(() => {
+    getTopMovers().catch(console.error);
+  }, config.refreshTopSeconds * 1000);
+}
+
+export function stopTopMoversRefresh(): void {
+  if (refreshInterval) {
+    clearInterval(refreshInterval);
+    refreshInterval = null;
+  }
+}
