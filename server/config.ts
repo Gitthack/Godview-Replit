@@ -1,6 +1,5 @@
 export const config = {
   binance: {
-    // Use testnet by default as main API is geo-restricted in some regions
     baseUrl: process.env.BINANCE_BASE_URL || "https://testnet.binancefuture.com",
     apiKey: process.env.BINANCE_API_KEY || "",
   },
@@ -12,7 +11,7 @@ export const config = {
   pollKlinesSeconds: 15,
   
   cacheTTLTopMs: 60000,
-  cacheTTLKlineMs: 300000, // 5 minutes for faster response
+  cacheTTLKlineMs: 300000,
   cacheTTLExchangeInfoMs: 1800000,
   cacheTTLMarkPriceMs: 8000,
   
@@ -30,12 +29,26 @@ export const config = {
   
   paper: {
     initialEquityUSDT: 10000,
-    riskPerTrade: 0.01,
+    capitalPerTrade: 10000,
+    riskPerTrade: 0.02,
     leverage: 3,
     feeRate: 0.0004,
-    maxOpenPositions: 3,
-    tradeOnSignal: "CONFIRM" as const,
+    maxOpenPositions: 20,
+    tradeOnSignal: "READY" as const,
     minStopLossPct: 0.02,
     takeProfitRR: 2,
+    
+    exitPlan: {
+      lookbackPeak: 96,
+      peakZoneBuffer: 0.006,
+      emaRetestBand: 0.003,
+      tp1SellPct: 0.50,
+      tp2SellPct: 0.30,
+      stallBars: 4,
+      stallExitPct: 0.50,
+      runnerConfirmBars: 1,
+      nextTouchWindowBars: 12,
+      minQty: 0.0001,
+    },
   },
 };

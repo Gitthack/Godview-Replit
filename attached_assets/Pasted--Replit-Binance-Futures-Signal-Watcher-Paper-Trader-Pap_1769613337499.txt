@@ -1,0 +1,142 @@
+你是资深量化+全栈工程师。请在现有 Replit 项目 “Binance Futures Signal Watcher + Paper Trader” 的 Paper Trading 引擎里，新增一个“盈利退出（Exit Plan）”模块，并把它用于模拟交易的平仓逻辑。目标：当自动开多后，不是只靠固定 TP/SL，而是按以下“分批止盈 + 跟踪止盈 + 失速退出”的方法动态结束盈利仓位。
+
+请按下面规格实现（必须可运行、可回测/模拟、可在交易日志中解释每次退出原因）：
+
+========================
+1) Exit Plan 总体思路
+========================
+- 这是 long-only 的盈利退出策略（对已开多仓位生效）。
+- 出场分三段：
+  A) TP1：触及“前高/供给区”先落袋一部分
+  B) TP2：若回踩均线后再次上冲到前高附近，再落袋一部分
+  C) Runner：保留小仓，使用 30m EMA10 跟踪止盈；一旦跌破并确认失败则全部退出
+- 同时加一个“失速退出”机制：冲高回落后连续多根 30m 站不回 EMA20/MA20 时，提前把大头利润锁定，避免盈利回吐。
+
+实现原则：
+- 所有判断基于 30m K 线（同项目 interval=30m）。
+- 使用 markPrice 作为成交价格（模拟成交），但判断信号/触发用 kline close 与均线。
+- 退出必须是“部分平仓”：需要引入 position.qtyRemaining，并支持分次 close。
+- 每一次部分退出都写入 trades log，reason 要清楚、含数值。
+
+========================
+2) 关键定义与指标
+========================
+对每个 open position（symbol）维护并实时更新：
+- entryPrice
+- qtyTotal, qtyRemaining
+- avgEntry（如分批加仓则需要；v1 可不加仓则等于 entryPrice）
+- EMA10, EMA20（基于 30m close）
+- lastKlineCloseTime（用于去重同一根K线内重复触发）
+- state：{ tp1Done, tp2Done, runnerMode, peakZonePrice, peakZoneTime }
+
+2.1 “前高/供给区”定义（必须自动识别）
+- 用最近 LOOKBACK_PEAK = 96 根 30m K 线（约 48 小时）的 swing high / 最高价做参考。
+- peakHigh = max(high) of lookback window（不含当前未收线K）
+- 供给区阈值：当 price >= peakHigh * (1 - PEAK_ZONE_BUFFER) 即视为触及供给区
+  - PEAK_ZONE_BUFFER 默认 0.006（0.6%）可配置
+- 触及供给区时，记录 peakZonePrice = peakHigh，peakZoneTime = 当前k线时间戳（用于 TP2 逻辑）。
+
+2.2 “回踩均线不破再上冲”的确认（用于 TP2）
+- 回踩条件：
+  - price 回落到 EMA20 附近：low <= EMA20 * (1 + EMA_RETEST_BAND) 且 close >= EMA20
+  - EMA_RETEST_BAND 默认 0.003（0.3%）
+- 再上冲条件：
+  - 在回踩发生后的 NEXT_N = 12 根K线内（6小时）再次触及供给区（同 2.1 定义）
+- 满足则触发 TP2。
+
+2.3 Runner 跟踪止盈（EMA10 trailing）
+- Runner 模式开启条件：TP1 已执行（至少卖出过一次）
+- Runner 持仓退出触发：
+  - 30m 收盘跌破 EMA10：close < EMA10
+  - 并且下一根K线反抽失败：nextClose < EMA10（确认失败）
+  - 或者更强的止损：close < EMA20 直接全平（无需等待下一根确认）
+- 以上均需做“同K线只触发一次”的去重。
+
+2.4 “失速退出”（优先级高于 Runner 的等待）
+- 定义：冲高后回落，连续 STALL_BARS = 4 根 30m K线收盘都在 EMA20 下方（close < EMA20）
+- 且 position 当前仍有浮盈（unrealizedPnL > 0）
+- 触发动作：立即额外平仓 STALL_EXIT_PCT 的剩余仓位（默认 50%），把盈利锁住。
+- 如果此时剩余仓位很小（< 最小手数模拟阈值），则直接全平。
+
+========================
+3) 分批退出比例（可配置）
+========================
+默认比例：
+- TP1_SELL_PCT = 0.50 （触及供给区先卖 50%）
+- TP2_SELL_PCT = 0.30 （二次回踩确认后再卖 30%）
+- Runner 剩余 = 20%（最后由 EMA10 trailing 或 EMA20 跌破收掉）
+- 失速退出 STALL_EXIT_PCT = 0.50（对“剩余仓位”再卖 50%，不影响已卖掉的部分）
+
+要求：
+- 每次 sell 都更新 qtyRemaining，并写 trade log。
+- 如果 qtyRemaining 不足以完成该比例，就卖到 0（直接全平）。
+
+========================
+4) 执行与状态机（必须）
+========================
+在 paper engine 的定时更新里（每 5s 或 10s），对每个 open position 按顺序检查：
+
+优先级顺序：
+1) 硬风控（已有）：SL / TP（如果你保留原有 SL/TP，也要先检查；或把 TP 改为本 Exit Plan 的 TP1/TP2/Runner）
+2) Overheat 风险（已有）：若该 symbol 信号变 Red -> 立即全平（reason: Overheat risk-off）
+3) TP1：若未执行 tp1Done && 触及供给区 -> 平仓 TP1_SELL_PCT
+4) 失速退出：若满足失速定义 && 当前浮盈 >0 -> 平仓 STALL_EXIT_PCT（可多次触发？默认只允许触发一次，stallDone 标记）
+5) TP2：若 tp1Done && 未执行 tp2Done && 满足“回踩EMA20不破 + 规定时间内再次触及供给区” -> 平仓 TP2_SELL_PCT
+6) Runner trailing：若 runnerMode && 触发 EMA10 跌破确认 或 EMA20 跌破 -> 全平剩余
+
+状态更新要求：
+- TP1 执行后：tp1Done=true, runnerMode=true, 记录 peakZoneTime/Price
+- 回踩发生后：记录 retestTime
+- TP2 执行后：tp2Done=true
+- 失速退出执行后：stallDone=true
+- 全平后：关闭 position，写 Close 记录，更新 realizedPnL、fees、equity
+
+去重规则：
+- 同一根 30m K 线内同一类动作只允许触发一次（用 lastActionCandleTime + actionType 做 key）。
+
+========================
+5) 交易日志与可解释性（必须）
+========================
+每一次部分退出都要记录：
+- action: CLOSE_PARTIAL
+- qty, price(markPrice), fee, realizedPnLDelta
+- reason（必须含数值）示例：
+  - “TP1: touched peak zone. mark=0.3651 >= peakHigh*(1-0.6%)=0.3629”
+  - “STALL: 4 bars close below EMA20. EMA20=0.3479, closes=[...]”
+  - “TP2: EMA20 retest held + second peak touch”
+  - “RUNNER: close < EMA10 confirmed. close=..., EMA10=...”
+  - “RUNNER: close < EMA20 hard exit”
+
+并在 Paper Account 页面展示：
+- 当前 position 的 exitPlan 状态（tp1Done/tp2Done/stallDone/runnerMode）
+- peakHigh、EMA10/EMA20、stallCount
+- 最近一次 exit reason
+
+========================
+6) 配置项（放到 src/config.js 并可在 UI 调整一部分）
+========================
+新增 config.paper.exitPlan：
+- lookbackPeak=96
+- peakZoneBuffer=0.006
+- emaRetestBand=0.003
+- tp1SellPct=0.5
+- tp2SellPct=0.3
+- stallBars=4
+- stallExitPct=0.5
+- runnerConfirmBars=1   // EMA10 跌破后确认 1 根（即下一根）
+- nextTouchWindowBars=12 // 回踩后 12 根内再触及供给区才算 TP2
+- minQty=0.0001（模拟最小数量阈值）
+
+UI 可调项（paper.html）至少包括：
+- tp1SellPct, tp2SellPct, peakZoneBuffer, stallBars, stallExitPct
+
+========================
+7) 最终交付（必须）
+========================
+- 更新 /src/paper.js：加入 exitPlan 状态机与部分平仓逻辑
+- 更新 /src/config.js：加入 exitPlan 配置
+- 更新 /public/paper.html + /public/paper.js：展示 exitPlan 状态与允许调参
+- 确保项目 `npm start` 可运行，模拟账户能在触发开仓后按 Exit Plan 分批平仓并记录日志
+- README 增加一节 “Exit Plan (TP1/TP2/Runner/Stall)” 解释规则与参数
+
+现在开始修改项目并输出所有涉及变更的文件的完整内容（不是片段），保证可直接复制进 Replit 运行。

@@ -52,6 +52,22 @@ export interface KlineData {
   priceChangePercent: string;
 }
 
+export interface ExitPlanState {
+  tp1Done: boolean;
+  tp2Done: boolean;
+  stallDone: boolean;
+  runnerMode: boolean;
+  peakHigh: number;
+  peakZonePrice: number | null;
+  peakZoneTime: number | null;
+  retestTime: number | null;
+  stallCount: number;
+  lastActionCandleTime: number;
+  ema10: number;
+  ema20: number;
+  recentCloses: number[];
+}
+
 export interface Position {
   id: string;
   symbol: string;
@@ -59,6 +75,7 @@ export interface Position {
   entryPrice: number;
   markPrice: number;
   qty: number;
+  qtyRemaining: number;
   notional: number;
   leverage: number;
   unrealizedPnl: number;
@@ -67,13 +84,14 @@ export interface Position {
   takeProfitPrice: number;
   openedAt: number;
   signalReason: string;
+  exitPlan: ExitPlanState;
 }
 
 export interface Trade {
   id: string;
   timestamp: number;
   symbol: string;
-  action: "OPEN" | "CLOSE";
+  action: "OPEN" | "CLOSE" | "CLOSE_PARTIAL";
   price: number;
   qty: number;
   notional: number;
@@ -96,8 +114,22 @@ export interface PaperAccountState {
   isPaused: boolean;
 }
 
+export interface ExitPlanSettings {
+  lookbackPeak: number;
+  peakZoneBuffer: number;
+  emaRetestBand: number;
+  tp1SellPct: number;
+  tp2SellPct: number;
+  stallBars: number;
+  stallExitPct: number;
+  runnerConfirmBars: number;
+  nextTouchWindowBars: number;
+  minQty: number;
+}
+
 export interface PaperSettings {
   initialEquityUSDT: number;
+  capitalPerTrade: number;
   riskPerTrade: number;
   leverage: number;
   feeRate: number;
@@ -105,17 +137,33 @@ export interface PaperSettings {
   tradeOnSignal: "CONFIRM" | "READY";
   minStopLossPct: number;
   takeProfitRR: number;
+  exitPlan: ExitPlanSettings;
 }
+
+export const exitPlanSettingsSchema = z.object({
+  lookbackPeak: z.number().min(20).max(200),
+  peakZoneBuffer: z.number().min(0.001).max(0.05),
+  emaRetestBand: z.number().min(0.001).max(0.02),
+  tp1SellPct: z.number().min(0.1).max(0.8),
+  tp2SellPct: z.number().min(0.1).max(0.5),
+  stallBars: z.number().min(2).max(10),
+  stallExitPct: z.number().min(0.2).max(0.8),
+  runnerConfirmBars: z.number().min(1).max(3),
+  nextTouchWindowBars: z.number().min(4).max(24),
+  minQty: z.number().min(0.00001).max(0.01),
+});
 
 export const paperSettingsSchema = z.object({
   initialEquityUSDT: z.number().min(100).max(1000000),
+  capitalPerTrade: z.number().min(100).max(100000),
   riskPerTrade: z.number().min(0.001).max(0.1),
   leverage: z.number().min(1).max(20),
   feeRate: z.number().min(0).max(0.01),
-  maxOpenPositions: z.number().min(1).max(10),
+  maxOpenPositions: z.number().min(1).max(50),
   tradeOnSignal: z.enum(["CONFIRM", "READY"]),
   minStopLossPct: z.number().min(0.005).max(0.1),
   takeProfitRR: z.number().min(1).max(5),
+  exitPlan: exitPlanSettingsSchema,
 });
 
 export type InsertPaperSettings = z.infer<typeof paperSettingsSchema>;

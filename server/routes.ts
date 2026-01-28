@@ -1,10 +1,10 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh, RawKline } from "./binance";
+import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh } from "./binance";
 import { calculateSignal } from "./indicators";
 import { paperEngine } from "./paper";
 import { paperSettingsSchema } from "@shared/schema";
-import type { TopMover, KlineData } from "@shared/schema";
+import type { TopMover, KlineData, Kline } from "@shared/schema";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
 let signalProcessInterval: ReturnType<typeof setInterval> | null = null;
@@ -32,7 +32,6 @@ export async function registerRoutes(
       const limit = parseInt(req.query.limit as string) || 50;
       const tickers = await getTopMovers(limit);
       
-      // Fetch klines in parallel with concurrency limit
       const CONCURRENCY = 10;
       const results: TopMover[] = [];
       
@@ -41,9 +40,34 @@ export async function registerRoutes(
         const batchResults = await Promise.all(
           batch.map(async (ticker) => {
             let signal;
+            let klines: Kline[] = [];
             try {
-              const klines = await getKlines(ticker.symbol);
-              signal = calculateSignal(klines);
+              const rawKlines = await getKlines(ticker.symbol);
+              klines = rawKlines.map(k => ({
+                openTime: k.openTime,
+                open: k.open,
+                high: k.high,
+                low: k.low,
+                close: k.close,
+                volume: k.volume,
+                closeTime: k.closeTime,
+              }));
+              signal = calculateSignal(rawKlines);
+              
+              if (signal.color === "GREEN" || signal.color === "YELLOW" || signal.color === "RED") {
+                const currentPrice = klines[klines.length - 1]?.close || 0;
+                const avgAmplitude = signal.metrics?.avgAmpRecent || 0.02;
+                const candleTime = klines[klines.length - 1]?.openTime || 0;
+                
+                await paperEngine.processSignal(
+                  ticker.symbol,
+                  signal.color,
+                  currentPrice,
+                  avgAmplitude,
+                  candleTime,
+                  klines
+                );
+              }
             } catch {
               signal = {
                 color: "GRAY" as const,
@@ -79,30 +103,32 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Symbol is required" });
       }
       
-      const klines = await getKlines(symbol);
-      const signal = calculateSignal(klines);
+      const rawKlines = await getKlines(symbol);
+      const signal = calculateSignal(rawKlines);
+      
+      const klines: Kline[] = rawKlines.map((k) => ({
+        openTime: k.openTime,
+        open: k.open,
+        high: k.high,
+        low: k.low,
+        close: k.close,
+        volume: k.volume,
+        closeTime: k.closeTime,
+      }));
       
       const topMovers = await getTopMovers();
       const ticker = topMovers.find((t) => t.symbol === symbol);
       
       const response: KlineData = {
         symbol,
-        klines: klines.map((k) => ({
-          openTime: k.openTime,
-          open: k.open,
-          high: k.high,
-          low: k.low,
-          close: k.close,
-          volume: k.volume,
-          closeTime: k.closeTime,
-        })),
+        klines,
         indicators: signal.metrics,
         signal,
         lastPrice: ticker?.lastPrice || klines[klines.length - 1]?.close.toString() || "0",
         priceChangePercent: ticker?.priceChangePercent || "0",
       };
       
-      if (signal.color === "YELLOW" || signal.color === "GREEN") {
+      if (signal.color === "YELLOW" || signal.color === "GREEN" || signal.color === "RED") {
         const currentPrice = klines[klines.length - 1]?.close || 0;
         const avgAmplitude = signal.metrics?.avgAmpRecent || 0.02;
         const candleTime = klines[klines.length - 1]?.openTime || 0;
@@ -112,7 +138,8 @@ export async function registerRoutes(
           signal.color,
           currentPrice,
           avgAmplitude,
-          candleTime
+          candleTime,
+          klines
         );
       }
       
@@ -130,6 +157,16 @@ export async function registerRoutes(
     } catch (err) {
       console.error("Error getting paper state:", err);
       res.status(500).json({ error: "Failed to get paper account state" });
+    }
+  });
+
+  app.get("/api/paper/settings", (_req, res) => {
+    try {
+      const settings = paperEngine.getSettings();
+      res.json(settings);
+    } catch (err) {
+      console.error("Error getting paper settings:", err);
+      res.status(500).json({ error: "Failed to get paper settings" });
     }
   });
 
@@ -170,13 +207,23 @@ export async function registerRoutes(
 
   signalProcessInterval = setInterval(async () => {
     try {
-      const topMovers = await getTopMovers(20);
+      const topMovers = await getTopMovers(30);
       const prices = await getAllMarkPrices();
       
       for (const ticker of topMovers) {
         try {
-          const klines = await getKlines(ticker.symbol);
-          const signal = calculateSignal(klines);
+          const rawKlines = await getKlines(ticker.symbol);
+          const signal = calculateSignal(rawKlines);
+          
+          const klines: Kline[] = rawKlines.map(k => ({
+            openTime: k.openTime,
+            open: k.open,
+            high: k.high,
+            low: k.low,
+            close: k.close,
+            volume: k.volume,
+            closeTime: k.closeTime,
+          }));
           
           if (signal.color === "YELLOW" || signal.color === "GREEN" || signal.color === "RED") {
             const currentPrice = klines[klines.length - 1]?.close || 0;
@@ -188,8 +235,13 @@ export async function registerRoutes(
               signal.color,
               currentPrice,
               avgAmplitude,
-              candleTime
+              candleTime,
+              klines
             );
+          }
+          
+          if (paperEngine.hasPosition(ticker.symbol)) {
+            await paperEngine.updateKlinesAndProcess(ticker.symbol, klines, signal.color);
           }
         } catch (err) {
           console.error(`Error processing signal for ${ticker.symbol}:`, err);
