@@ -35,21 +35,37 @@ The frontend consists of two main pages:
 Key backend modules:
 - `binance.ts`: Handles all Binance API interactions with retry logic and caching
 - `indicators.ts`: Calculates technical indicators (EMA, RSI) and signal logic
-- `paper.ts`: Paper trading engine managing virtual positions and trades
+- `paper.ts`: Paper trading engine managing virtual positions, trades, and Exit Plan logic
 - `cache.ts`: TTL-based caching with stale-while-revalidate pattern
 - `queue.ts`: Rate limiting queue for API request throttling
+- `config.ts`: Configuration for trading parameters and Exit Plan settings
 
 ### Signal Logic
 The system calculates trading signals on 30-minute candles:
 - **GRAY**: No signal / insufficient data
 - **GREEN (Ready)**: Structure compression + EMA alignment (not overheated)
 - **YELLOW (Confirm)**: Green conditions + volume confirmation
-- **RED (Overheat)**: RSI > 75 or price too far from EMA20
+- **RED (Overheat)**: RSI > 75 or price too far from EMA20 - forces position close
+
+### Exit Plan Module
+The paper trading engine uses a sophisticated Exit Plan for position management:
+- **TP1 (50%)**: Sell when price touches peak zone (peakHigh * (1 - 0.6%))
+- **TP2 (30%)**: Sell on EMA20 retest bounce + second peak zone touch
+- **Runner (20%)**: Trail EMA10 - exit if close < EMA10 (confirmed) or close < EMA20
+- **Stall Exit (50%)**: If price closes below EMA20 for 4+ consecutive bars with profit
+- **Stop Loss**: Entry - (2 * avgAmplitude) or 2% minimum
+
+Position tracking includes:
+- `qtyRemaining`: Tracks partial exits
+- `lastKlineUpdateMs`: Ensures fresh price data for exit decisions
+- `lastActionCandleTime`: Prevents duplicate actions per candle
+- Fallback processing when kline fetch fails (uses cached data + mark price)
 
 ### Data Refresh Strategy
 - Top movers: Backend refreshes every 60 seconds, frontend polls every 8 seconds
-- Kline data: Cached for 120 seconds, chart modal refreshes every 15 seconds
-- Mark prices: Updated every 5-8 seconds for position P&L calculations
+- Kline data: Cached for 5 minutes, chart modal refreshes every 15 seconds
+- Mark prices: Updated every 5 seconds for position P&L calculations
+- Position klines: Dedicated interval every 10 seconds for all open positions
 - Signal cooldown: 30 seconds minimum between state changes per symbol
 
 ### Database
