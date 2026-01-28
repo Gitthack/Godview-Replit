@@ -32,29 +32,37 @@ export async function registerRoutes(
       const limit = parseInt(req.query.limit as string) || 50;
       const tickers = await getTopMovers(limit);
       
+      // Fetch klines in parallel with concurrency limit
+      const CONCURRENCY = 10;
       const results: TopMover[] = [];
       
-      for (const ticker of tickers) {
-        let signal;
-        try {
-          const klines = await getKlines(ticker.symbol);
-          signal = calculateSignal(klines);
-        } catch {
-          signal = {
-            color: "GRAY" as const,
-            reasons: ["Failed to fetch kline data"],
-            metrics: null,
-          };
-        }
-        
-        results.push({
-          symbol: ticker.symbol,
-          lastPrice: ticker.lastPrice,
-          priceChangePercent: ticker.priceChangePercent,
-          volume: ticker.volume,
-          quoteVolume: ticker.quoteVolume,
-          signal,
-        });
+      for (let i = 0; i < tickers.length; i += CONCURRENCY) {
+        const batch = tickers.slice(i, i + CONCURRENCY);
+        const batchResults = await Promise.all(
+          batch.map(async (ticker) => {
+            let signal;
+            try {
+              const klines = await getKlines(ticker.symbol);
+              signal = calculateSignal(klines);
+            } catch {
+              signal = {
+                color: "GRAY" as const,
+                reasons: ["Failed to fetch kline data"],
+                metrics: null,
+              };
+            }
+            
+            return {
+              symbol: ticker.symbol,
+              lastPrice: ticker.lastPrice,
+              priceChangePercent: ticker.priceChangePercent,
+              volume: ticker.volume,
+              quoteVolume: ticker.quoteVolume,
+              signal,
+            };
+          })
+        );
+        results.push(...batchResults);
       }
       
       res.json(results);
