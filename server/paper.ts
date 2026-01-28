@@ -160,7 +160,11 @@ class PaperTradingEngine {
     if (!position || position.qtyRemaining <= 0) return;
 
     const klines = this.klineCache.get(symbol);
-    if (!klines || klines.length < 50) return;
+    const minKlines = Math.min(30, this.settings.exitPlan.lookbackPeak / 3);
+    if (!klines || klines.length < minKlines) {
+      console.warn(`[PAPER] Exit plan skipped for ${symbol}: only ${klines?.length || 0} klines (need ${minKlines})`);
+      return;
+    }
 
     const ep = this.settings.exitPlan;
     const state = position.exitPlan;
@@ -312,6 +316,7 @@ class PaperTradingEngine {
       retestTime: null,
       stallCount: 0,
       lastActionCandleTime: 0,
+      lastKlineUpdateMs: Date.now(),
       ema10,
       ema20,
       recentCloses: closes.slice(-10),
@@ -442,11 +447,19 @@ class PaperTradingEngine {
 
   async updateMarkPrices(prices: Map<string, string>): Promise<void> {
     const entries = Array.from(this.positions.entries());
+    const now = Date.now();
     for (const [symbol, position] of entries) {
       const markPriceStr = prices.get(symbol);
       if (!markPriceStr) continue;
 
       const markPrice = parseFloat(markPriceStr);
+      
+      const lastKlineUpdate = position.exitPlan.lastKlineUpdateMs;
+      const timeSinceKlineUpdate = now - lastKlineUpdate;
+      if (timeSinceKlineUpdate < 8000) {
+        continue;
+      }
+      
       position.markPrice = markPrice;
       position.unrealizedPnl = (markPrice - position.entryPrice) * position.qtyRemaining;
       position.unrealizedPnlPercent = ((markPrice - position.entryPrice) / position.entryPrice) * 100;
@@ -464,7 +477,34 @@ class PaperTradingEngine {
     const lastKline = klines[klines.length - 1];
     if (!lastKline) return;
 
-    await this.processExitPlan(symbol, position.markPrice, lastKline.openTime);
+    const currentPrice = lastKline.close;
+    
+    position.markPrice = currentPrice;
+    position.unrealizedPnl = (currentPrice - position.entryPrice) * position.qtyRemaining;
+    position.unrealizedPnlPercent = ((currentPrice - position.entryPrice) / position.entryPrice) * 100;
+    position.exitPlan.lastKlineUpdateMs = Date.now();
+
+    await this.processExitPlan(symbol, currentPrice, lastKline.openTime);
+  }
+
+  async processExitWithCachedData(symbol: string): Promise<void> {
+    if (this.isPaused) return;
+    
+    const position = this.positions.get(symbol);
+    if (!position) return;
+
+    const klines = this.klineCache.get(symbol);
+    if (!klines || klines.length === 0) {
+      console.warn(`[PAPER] No cached klines for fallback on ${symbol}`);
+      return;
+    }
+
+    const lastKline = klines[klines.length - 1];
+    const currentPrice = position.markPrice || lastKline.close;
+    
+    console.log(`[PAPER] Fallback exit processing for ${symbol} with cached klines (${klines.length} bars), price=${currentPrice.toFixed(6)}`);
+    
+    await this.processExitPlan(symbol, currentPrice, lastKline.openTime);
   }
 
   getPositionSymbols(): string[] {

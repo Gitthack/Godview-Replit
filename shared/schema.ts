@@ -63,6 +63,7 @@ export interface ExitPlanState {
   retestTime: number | null;
   stallCount: number;
   lastActionCandleTime: number;
+  lastKlineUpdateMs: number;
   ema10: number;
   ema20: number;
   recentCloses: number[];

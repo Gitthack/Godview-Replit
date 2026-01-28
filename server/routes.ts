@@ -8,6 +8,7 @@ import type { TopMover, KlineData, Kline } from "@shared/schema";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
 let signalProcessInterval: ReturnType<typeof setInterval> | null = null;
+let positionKlineInterval: ReturnType<typeof setInterval> | null = null;
 
 export async function registerRoutes(
   httpServer: Server,
@@ -253,6 +254,44 @@ export async function registerRoutes(
       console.error("Error in signal processing interval:", err);
     }
   }, 15000);
+
+  positionKlineInterval = setInterval(async () => {
+    try {
+      const openPositionSymbols = paperEngine.getPositionSymbols();
+      if (openPositionSymbols.length === 0) return;
+
+      const prices = await getAllMarkPrices();
+      await paperEngine.updateMarkPrices(prices);
+
+      for (const symbol of openPositionSymbols) {
+        try {
+          const rawKlines = await getKlines(symbol);
+          
+          const signal = calculateSignal(rawKlines);
+          const klines: Kline[] = rawKlines.map(k => ({
+            openTime: k.openTime,
+            open: k.open,
+            high: k.high,
+            low: k.low,
+            close: k.close,
+            volume: k.volume,
+            closeTime: k.closeTime,
+          }));
+
+          await paperEngine.updateKlinesAndProcess(symbol, klines, signal.color);
+        } catch (err) {
+          console.error(`[PAPER] Error fetching klines for ${symbol}, attempting fallback:`, err);
+          try {
+            await paperEngine.processExitWithCachedData(symbol);
+          } catch (fallbackErr) {
+            console.error(`[PAPER] Fallback also failed for ${symbol}:`, fallbackErr);
+          }
+        }
+      }
+    } catch (err) {
+      console.error("Error in position kline interval:", err);
+    }
+  }, 10000);
 
   return httpServer;
 }
