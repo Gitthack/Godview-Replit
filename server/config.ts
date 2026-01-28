@@ -28,7 +28,7 @@ export const config = {
   klineFetchRateLimitPerSecond: 5,
   
   paper: {
-    initialEquityUSDT: 10000,
+    initialEquityUSDT: 500000,
     capitalPerTrade: 10000,
     riskPerTrade: 0.02,
     leverage: 3,

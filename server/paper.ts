@@ -281,8 +281,11 @@ class PaperTradingEngine {
     signalColor: SignalColor,
     klines?: Kline[]
   ): Promise<void> {
-    const capitalForTrade = Math.min(this.settings.capitalPerTrade, this.cash * 0.9);
-    if (capitalForTrade < 100) return;
+    const capitalForTrade = this.settings.capitalPerTrade;
+    if (this.cash < capitalForTrade) {
+      console.log(`[PAPER] Skip ${symbol}: insufficient cash ($${this.cash.toFixed(2)} < $${capitalForTrade})`);
+      return;
+    }
 
     const stopDistancePct = Math.max(avgAmplitude * 2, this.settings.minStopLossPct);
     const takeProfitPct = stopDistancePct * this.settings.takeProfitRR;
