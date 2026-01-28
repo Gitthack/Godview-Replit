@@ -1,0 +1,198 @@
+你是一个资深量化+全栈工程师。请在 Replit 里从零生成一个可运行的 Web App，名字叫 “Binance Futures Signal Watcher + Paper Trader”。目标：实时监控币安 USDT-M 永续合约中 24h 涨跌幅最高的合约榜单，并在满足“起涨前结构条件”时给该合约点亮信号灯；当信号达到指定等级（默认黄灯 Confirm）时，自动在“模拟账户（Paper Trading）”里开仓，并在第二页展示模拟资金、持仓、交易记录与实时盈亏。周期固定为 30m。点击任意代币行，弹出 Modal 显示该合约 30m K 线图与信号解释。
+
+重要声明（必须在 UI 里写清楚）：
+- 这是模拟账户，不会下真实订单，不会连接真实交易账户。
+- 数据来自 Binance 公共 API，仅用于展示与模拟策略。
+
+“实时”的定义（必须按此实现）：
+- 榜单数据：准实时。后端定时从 Binance 拉取并缓存（默认每 60 秒刷新一次），前端轮询后端展示最新缓存。
+- K线数据：30m 粒度实时。弹窗打开时拉取/读取缓存的 30m klines（包含未收线的最新一根K），缓存 TTL 默认 120 秒；弹窗内每 15 秒刷新一次图表数据（从后端获取）。
+- 信号灯：实时计算。每次榜单刷新与K线刷新时重新计算并更新灯色；为避免闪烁，对单个 symbol 加 “cooldown” 机制：同一状态至少维持 30 秒才允许变更（可配置）。
+- 模拟账户：每次信号刷新后检查是否产生“新触发事件”，触发则按规则开仓/平仓；持仓浮动盈亏随 mark price 实时更新。
+
+技术栈与约束：
+- Node.js + Express 做后端（Replit 默认环境可直接跑）。
+- 前端用原生 HTML + Vanilla JS（优先原生，减少复杂度）。
+- K线图：用 TradingView lightweight-charts（CDN 引入）画 candlestick + volume histogram。
+- 所有数据来自 Binance USDT-M Futures 公共 API（不依赖 API key；但要支持通过 .env 配置 BASE_URL、可选 API_KEY 以便未来扩展）。
+- 必须做缓存与限速，所有请求都走后端，前端不直接请求 Binance。
+- App 必须能一键运行：`npm install` 后 `npm start` 即可。提供清晰的 README（运行、参数、部署、常见问题）。
+- UI 有两个页面（或同页 Tab 切换也行，但要有明显导航）：
+  1) Watchlist：Top Movers + 信号灯 + 点击弹窗图表
+  2) Paper Account：模拟资金、持仓、订单/成交记录、实时权益与 PnL
+
+功能要求（必须实现）：
+
+A) 24h 涨跌幅榜单（合约）
+- 数据源：GET https://fapi.binance.com/fapi/v1/ticker/24hr
+- 过滤：只保留 USDT 计价永续合约（symbol 以 “USDT” 结尾），并用 exchangeInfo 校验为 PERPETUAL 且 status=TRADING
+  - exchangeInfo：GET https://fapi.binance.com/fapi/v1/exchangeInfo
+- 排序：按 priceChangePercent 从高到低，取 Top N（默认 50，可改）
+- 刷新：后端每 60 秒更新榜单缓存；前端每 8 秒拉后端 /api/top-movers 做最小 DOM 更新
+
+B) 点击代币弹窗展示 30m K线（合约）
+- 数据源：GET https://fapi.binance.com/fapi/v1/klines?symbol=XXXUSDT&interval=30m&limit=500
+- 弹窗打开时调用后端 /api/klines，后端优先返回缓存；缓存过期再请求 Binance
+- 图表必须包含：蜡烛图 + 成交量柱
+- 弹窗显示关键统计：
+  - lastPrice, 24h 涨跌幅
+  - 最近一根K线涨跌幅
+  - 最近 20 根平均振幅
+  - RSI(14)
+  - EMA5/10/20
+  - 距离 EMA20 偏离百分比
+  - 信号灯颜色 + reasons（解释必须完整）
+
+C) “起涨前信号灯”逻辑（30m 专用）
+- 灯颜色定义：
+  - 灰：无明显信号 / 数据不足
+  - 绿 Ready：结构压缩 + 均线重启（非过热）
+  - 黄 Confirm：绿条件 + 放量确认（非过热）
+  - 红 Overheat：过热（优先级最高）
+- 指标计算（基于 30m ohlcv）：
+  - EMA5/10/20（标准 EMA）
+  - RSI(14)（标准 RSI）
+  - Squeeze：最近 20 根 avgAmpRecent < 之前 20 根 avgAmpPrev * 0.8；且最近 20 根 rangeRecent/close < 0.12
+  - MA Restart：EMA5>EMA10；EMA10 斜率为正；close>=EMA20 或 “刚收回 EMA20”
+  - Volume Confirm：最近 1 根 volume > 过去 20 根均量 * 1.5
+  - Overheat：RSI>75 或 (close-EMA20)/EMA20>0.08
+- 输出：
+  - signalColor、reasons[]、metrics{}（含 EMA/RSI/avgAmpRecent/avgAmpPrev/rangeRecent/volNow/volAvg/priceDistance 等）
+- 数据不足：少于 60 根 K 线直接灰灯并 reasons 提示
+
+D) 第二页：模拟账户（Paper Trading）+ 自动开仓
+目标：当出现“新触发事件”时自动下模拟单（只做多策略，v1），并持续更新浮动盈亏。
+
+D1) 模拟账户规则（必须实现，参数可配置）
+- 初始资金：initialEquityUSDT = 10,000（可在 UI 或 config 修改）
+- 单笔风险：riskPerTrade = 1% of equity（默认）
+- 杠杆：leverage = 3x（默认，仅用于计算保证金占用与 PnL 放大；不涉及真实清算机制，可做简化）
+- 手续费：feeRate = 0.0004（taker）默认，买入卖出都扣（可配置）
+- 允许同时持仓数：maxOpenPositions = 3（默认）
+- 开仓触发：
+  - 默认只在 “Confirm(黄灯)” 且 非过热 时触发开多
+  - 必须是“新触发”：同一 symbol 在 signalCooldownMs 内不重复开仓；且同一根 30m K 线内只允许触发一次（通过 lastSignalCandleTime 去重）
+- 仓位大小（简化但要合理）：
+  - 用 ATR(14) 或近 20 根平均振幅换算一个 stopDistancePct（默认用 avgAmpRecent*2 或最小 1.5%）
+  - positionNotional = (equity * riskPerTrade) / stopDistancePct
+  - 再乘以 leverage 上限与可用保证金约束，确保不会超出可用资金
+- 止损/止盈（必须实现一套默认值，可改）：
+  - stopLossPct = max(stopDistancePct, 0.02)（至少 2%）
+  - takeProfitPct = stopLossPct * 2（RR=2）
+  - trailing 可选（v1 可不做，但结构要预留）
+- 平仓逻辑（必须实现）：
+  - 达到止损或止盈：按 markPrice 触发平仓
+  - 如果出现 Red Overheat：对已持仓的该 symbol 立即减仓/平仓（v1 可直接全平，写清楚）
+  - 可选：如果信号退回灰并持续 X 分钟也平仓（v1 可不做，留接口）
+
+D2) 模拟市场价格来源（必须用 Binance，且“实时更新”）
+- 使用 markPrice：GET https://fapi.binance.com/fapi/v1/premiumIndex?symbol=XXXUSDT 获取 markPrice（更贴近合约）
+- 批量更新方案：
+  - 对持仓 symbols 每 5 秒刷新一次 markPrice（走后端缓存 + 节流）
+  - 或使用 GET /premiumIndex 不带 symbol 拿全量，再过滤（注意限速与缓存）
+- 计算浮动盈亏：
+  - long PnL = (markPrice - entryPrice) * qty
+  - equity = cash + sum(unrealizedPnl) - fees - reservedMargin（按你的简化模型）
+  - 记录 realizedPnl、unrealizedPnl、winRate、maxDrawdown（可选但加分）
+
+D3) Paper Account 页面 UI（必须有）
+- 顶部卡片：Equity、Cash、Unrealized PnL、Realized PnL、Open Positions、Win Rate（可选）
+- 持仓表：symbol、side、entryPrice、markPrice、qty、notional、leverage、uPnL（USDT/%）、SL/TP、openedAt
+- 交易记录表：时间、symbol、动作（OPEN/CLOSE）、价格、数量、费用、PnL、原因（触发原因/止损止盈/Overheat）
+- 控制区（必须有）：
+  - Reset Account（重置为初始金）
+  - Pause/Resume Auto-Trading（暂停/恢复自动开仓，仅模拟）
+  - 可配置初始金、风险参数（至少 initialEquity、riskPerTrade、maxOpenPositions、leverage 可在 UI 修改并保存到内存；重启会丢失也可，若你愿意可写入本地 JSON 文件持久化）
+
+E) API 设计（后端）
+- GET /api/top-movers?limit=50
+  - 返回榜单 + 每个 symbol 的 signal
+- GET /api/klines?symbol=XXXUSDT&interval=30m&limit=500
+  - 返回 klines + indicators + signal
+- GET /api/paper/state
+  - 返回账户总览、持仓列表、交易记录（分页可选）
+- POST /api/paper/reset
+  - 重置模拟账户
+- POST /api/paper/settings
+  - 更新模拟参数（initialEquity、riskPerTrade、maxOpenPositions、leverage、feeRate 等）
+- POST /api/paper/toggle
+  - 暂停/恢复自动交易
+- （可选）GET /api/paper/equity-curve
+  - 返回简易权益曲线数据用于前端画线
+
+F) 缓存、限速与队列（强制要求）
+- 内存缓存 Map：
+  - exchangeInfoCache（TTL 30 分钟）
+  - topMoversCache（TTL 60 秒）
+  - klineCache（按 symbol 存，TTL 120 秒）
+  - markPriceCache（按 symbol 存，TTL 5-10 秒）
+  - signalStateCache（灯色 cooldown）
+- 请求合并：
+  - 同一 symbol 的 kline 请求若在进行中，后续请求复用 promise
+- 节流策略（必须做）：
+  - top movers 刷新后不要瞬间对 Top 50 全拉K线：用队列分批拉，每秒最多 5 个 kline 请求
+  - markPrice 只对“持仓”symbols 更新，避免全市场轮询
+- 容错：
+  - Binance API 失败时返回上一次缓存并 stale=true
+  - fetch 设 timeout=8 秒，失败最多重试 2 次（指数退避）
+
+工程输出（必须生成如下文件结构，一次性给全，可运行）：
+- package.json（含 start 脚本）
+- server.js（Express 后端，静态文件 + API + 定时任务）
+- /public/index.html（Watchlist 页）
+- /public/paper.html（Paper Account 页）
+- /public/app.js（Watchlist 逻辑 + 弹窗图表）
+- /public/paper.js（Paper Account 逻辑）
+- /public/styles.css
+- /src/config.js（集中参数）
+- /src/binance.js（请求封装：timeout、retry、错误处理）
+- /src/indicators.js（EMA、RSI、squeeze、volume confirm、signal）
+- /src/cache.js（TTL 缓存工具）
+- /src/queue.js（简单限速队列：每秒最多 N 个任务）
+- /src/paper.js（模拟账户核心：开仓、平仓、更新 markPrice、计算PnL、记录交易）
+- README.md（运行方法、参数说明、如何扩展、常见问题：rate limit、Replit 保活）
+
+实现细节强制要求：
+- 所有计算必须在后端完成，前端只负责展示
+- 数据不足时要给 reasons 提示
+- Paper Trading 必须明确“只做模拟”，且不会调用 Binance 下单接口
+- 自动开仓必须基于“新触发事件”去重（同K线时间戳 + cooldown）
+- 代码模块化、可读、注释清晰
+- 启动后在 console 输出访问地址与两个页面路径（/ 与 /paper.html）
+
+默认参数（放 src/config.js，可改）：
+- interval="30m"
+- topLimit=50
+- refreshTopSeconds=60
+- pollTopSeconds=8
+- pollKlinesSeconds=15
+- cacheTTLTopMs=60000
+- cacheTTLKlineMs=120000
+- cacheTTLExchangeInfoMs=1800000
+- cacheTTLMarkPriceMs=8000
+- squeezeLookback=20
+- squeezeRatio=0.8
+- rangeMax=0.12
+- volLookback=20
+- volMultiplier=1.5
+- rsiPeriod=14
+- overheatRSI=75
+- overheatDistance=0.08
+- signalCooldownMs=30000
+- klineFetchRateLimitPerSecond=5
+- paper.initialEquityUSDT=10000
+- paper.riskPerTrade=0.01
+- paper.leverage=3
+- paper.feeRate=0.0004
+- paper.maxOpenPositions=3
+- paper.tradeOnSignal="CONFIRM"   // 默认黄灯才开仓
+- paper.minStopLossPct=0.02
+- paper.takeProfitRR=2
+
+最终交付：
+- 生成完整代码并确保 Replit 直接 Run 可用
+- Watchlist 榜单可见、灯会变化、弹窗能出图与解释
+- Paper Account 可看到初始金、自动开仓后的持仓与交易记录、实时浮动盈亏
+- README 讲清楚如何扩展（例如加入做空、加入更严格的回踩确认、升级 WebSocket）
+
+现在开始生成项目。不要只给片段，必须把所有文件一次性产出到可运行状态。
