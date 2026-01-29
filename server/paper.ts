@@ -66,8 +66,8 @@ class PaperTradingEngine {
   private saveDebounce: NodeJS.Timeout | null = null;
   private activeWatches: Map<string, WatchState> = new Map();
 
-  private static readonly INITIAL_CAPITAL = 1000;
-  private static readonly MAX_PER_POSITION = 500;
+  private static readonly INITIAL_CAPITAL = 10000;
+  private static readonly MAX_PER_POSITION = 1000;
   private static readonly FIXED_LEVERAGE = 5;
   private static readonly MAX_POSITIONS = 5;
 
