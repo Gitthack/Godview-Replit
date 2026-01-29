@@ -218,20 +218,20 @@ function TradeRow({ trade }: { trade: Trade }) {
   return (
     <div className="p-3 border-b border-border last:border-0 space-y-2" data-testid={`row-trade-${trade.id}`}>
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <Badge className={`${actionColors[trade.action] || actionColors.CLOSE} border-0 text-[10px]`}>
             {getActionLabel(trade.action)}
           </Badge>
           <span className="font-medium text-sm">{trade.symbol}</span>
+          {hasPnl && (
+            <Badge className={`border-0 text-xs font-mono font-bold ${isProfit ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
+              {isProfit ? "+" : ""}${pnlValue.toFixed(2)}
+            </Badge>
+          )}
           {trade.source === "MANUAL" && (
             <Badge className="bg-yellow-500/10 text-yellow-500 border-0 text-[9px]">Manual</Badge>
           )}
         </div>
-        {hasPnl && (
-          <div className={`px-2 py-1 rounded-md font-mono font-bold text-sm ${isProfit ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
-            {isProfit ? "+" : ""}${pnlValue.toFixed(2)}
-          </div>
-        )}
       </div>
       <div className="flex items-center justify-between text-xs">
         <div className="flex gap-3 flex-wrap">
