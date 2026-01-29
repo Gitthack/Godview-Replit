@@ -417,3 +417,136 @@ export interface PaperReadyState {
     tpPct: number;
   };
 }
+
+export type BiRegime = "TREND_UP" | "TREND_DOWN" | "RANGE" | "PARABOLIC_UP" | "PARABOLIC_DOWN";
+export type BiSide = "LONG" | "SHORT";
+export type BiEntryMode = "PRE_PUMP_CONFIRM" | "CONTINUATION_RETEST" | "PEAK_FAIL" | "EMA20_BREAKDOWN_RETEST";
+
+export interface BiRegimeInfo {
+  regime: BiRegime;
+  reasons: string[];
+}
+
+export interface BiExitPlanState {
+  tp1Done: boolean;
+  tp2Done: boolean;
+  stallDone: boolean;
+  runnerMode: boolean;
+  peakHigh: number;
+  demandLow: number;
+  stallCount: number;
+  lastActionCandleTime: number;
+  ema10: number;
+  ema20: number;
+}
+
+export const paperBiTrades = pgTable("paper_bi_trades", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
+  symbol: text("symbol").notNull(),
+  side: text("side").notNull(),
+  action: text("action").notNull(),
+  price: real("price").notNull(),
+  qty: real("qty").notNull(),
+  notional: real("notional").notNull(),
+  fee: real("fee").notNull(),
+  pnl: real("pnl"),
+  reason: text("reason").notNull(),
+});
+
+export const paperBiPositions = pgTable("paper_bi_positions", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  symbol: text("symbol").notNull().unique(),
+  side: text("side").notNull(),
+  entryPrice: real("entry_price").notNull(),
+  markPrice: real("mark_price").notNull(),
+  qty: real("qty").notNull(),
+  qtyRemaining: real("qty_remaining").notNull(),
+  notional: real("notional").notNull(),
+  leverage: integer("leverage").notNull(),
+  marginUsed: real("margin_used").notNull(),
+  unrealizedPnl: real("unrealized_pnl").notNull(),
+  unrealizedPnlPercent: real("unrealized_pnl_percent").notNull(),
+  stopLossPrice: real("stop_loss_price").notNull(),
+  openedAt: bigint("opened_at", { mode: "number" }).notNull(),
+  signalReason: text("signal_reason").notNull(),
+  entryMode: text("entry_mode").notNull(),
+  exitPlan: jsonb("exit_plan").notNull(),
+});
+
+export const paperBiAccountState = pgTable("paper_bi_account_state", {
+  id: serial("id").primaryKey(),
+  cash: real("cash").notNull(),
+  realizedPnl: real("realized_pnl").notNull(),
+  totalFees: real("total_fees").notNull(),
+  winningTrades: integer("winning_trades").notNull(),
+  totalClosedTrades: integer("total_closed_trades").notNull(),
+  isPaused: boolean("is_paused").notNull(),
+  tradeCounter: integer("trade_counter").notNull(),
+});
+
+export const insertPaperBiTradeSchema = createInsertSchema(paperBiTrades).omit({ id: true });
+export const insertPaperBiPositionSchema = createInsertSchema(paperBiPositions).omit({ id: true });
+export const insertPaperBiAccountStateSchema = createInsertSchema(paperBiAccountState).omit({ id: true });
+
+export type InsertPaperBiTrade = z.infer<typeof insertPaperBiTradeSchema>;
+export type InsertPaperBiPosition = z.infer<typeof insertPaperBiPositionSchema>;
+export type InsertPaperBiAccountState = z.infer<typeof insertPaperBiAccountStateSchema>;
+
+export interface PaperBiPosition {
+  id: string;
+  symbol: string;
+  side: BiSide;
+  entryPrice: number;
+  markPrice: number;
+  qty: number;
+  qtyRemaining: number;
+  notional: number;
+  leverage: number;
+  marginUsed: number;
+  unrealizedPnl: number;
+  unrealizedPnlPercent: number;
+  stopLossPrice: number;
+  openedAt: number;
+  signalReason: string;
+  entryMode: BiEntryMode;
+  exitPlan: BiExitPlanState;
+}
+
+export interface PaperBiTrade {
+  id: string;
+  timestamp: number;
+  symbol: string;
+  side: BiSide;
+  action: string;
+  price: number;
+  qty: number;
+  notional: number;
+  fee: number;
+  pnl: number | null;
+  reason: string;
+}
+
+export interface PaperBiState {
+  equity: number;
+  cash: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  totalFees: number;
+  positions: PaperBiPosition[];
+  trades: PaperBiTrade[];
+  isPaused: boolean;
+  winRate: number;
+  totalTrades: number;
+  winningTrades: number;
+  regimes: Map<string, BiRegimeInfo> | Record<string, BiRegimeInfo>;
+  params: {
+    initialCapital: number;
+    marginPerTrade: number;
+    leverage: number;
+    maxPositions: number;
+    stopLossPct: number;
+  };
+}

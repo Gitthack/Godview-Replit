@@ -1,0 +1,179 @@
+你是资深全栈 + 量化工程师。请在我现有的 Replit 项目 “Binance Futures Signal Watcher + Paper Trader” 基础上，新增一个全新的页面 + 独立模拟账户，把“原本的多头策略（LONG）”与“新增的空头策略（SHORT）”合并成一个双向自动策略（LONG+SHORT）。所有交易全部为模拟，不连接真实下单接口。
+
+新页面目标：一个“Auto Bi-Directional Paper”账户，初始资金固定 1000 USDT，每次开仓固定使用 500 USDT 保证金，固定 20x 杠杆；策略自行优化，尽量避免追涨杀跌，强调：等确认、分批止盈、反转风控、去重冷却。
+
+========================
+A) 新页面与新账户（必须独立）
+========================
+1) 页面名称与路径
+- 页面名：Auto Long+Short (20x)
+- 路径：/paper_bi.html
+- 新增前端文件：/public/paper_bi.html + /public/paper_bi.js
+- 顶部导航栏加入口：Auto Long+Short (20x)
+
+2) 独立模拟账户
+- 这个账户与原 /paper.html、/paper_ready.html、/freedom.html 全部分离
+- 存储文件：/data/paper_bi.json
+- 初始资金写死：initialEquityUSDT = 1000
+- 单笔固定保证金：marginPerTradeUSDT = 500（不可在 UI 修改）
+- 固定杠杆：leverage = 20（不可在 UI 修改）
+- 名义仓位：notional = marginPerTradeUSDT * leverage = 10,000 USDT
+- 同时持仓限制：maxOpenPositions = 1（默认 1，更稳；可改 2 但要写明风险）
+- 同一 symbol 禁止同时持有 long 与 short
+- 若 cash < 500 则跳过开仓并写 log：SKIP_INSUFFICIENT_CASH
+
+========================
+B) 双向策略核心（自行优化，但必须按规则实现）
+========================
+策略必须分两段：Regime 分类 + Entry/Exit（双向镜像），并且加入“禁止追强”的过滤。
+
+统一使用 30m K 线（interval=30m），指标：
+- EMA10, EMA20
+- RSI(14)
+- priceDistance20 = (close-EMA20)/EMA20
+- burstPct3 = close/close_3barsAgo - 1
+- volNow/volAvg20
+- peakHigh(lookback=96) 与 demandLow(lookback=96)（供给/需求区）
+
+------------------------
+B1) Regime 分类（用于决定只做多/只做空/两边都不做）
+------------------------
+输出 regime ∈ { TREND_UP, TREND_DOWN, RANGE, PARABOLIC_UP, PARABOLIC_DOWN }
+
+判定（可微调但要可解释）：
+- PARABOLIC_UP：RSI>=78 或 priceDistance20>=0.10 或 burstPct3>=0.18
+- PARABOLIC_DOWN：RSI<=22 或 priceDistance20<=-0.10 或 burstPct3<=-0.18
+- TREND_UP：close>=EMA20 且 EMA20 上升（EMA20_now > EMA20_prev3均值）且 RSI 45~72
+- TREND_DOWN：close<=EMA20 且 EMA20 下降（EMA20_now < EMA20_prev3均值）且 RSI 28~60
+- RANGE：不满足以上
+
+行为：
+- PARABOLIC_UP：禁止新开多；只允许“已有多的更激进退出”；空也禁止（避免逆势接飞刀）
+- PARABOLIC_DOWN：禁止新开空；只允许“已有空的更激进退出”；多也禁止
+- TREND_UP：允许做多；空只允许“供给区失败型”反转单（见下）
+- TREND_DOWN：允许做空；多只允许“需求区失败型”反转单（可选，默认关闭）
+- RANGE：只允许回踩确认的 continuation 单（不追突破）
+
+把 regime 与 reasons 返回到前端显示。
+
+------------------------
+B2) Entry 规则（双向）
+------------------------
+全局通用“禁入过滤”（任何开仓前必须通过）：
+- 若同一 symbol 已有仓位 -> 禁止
+- 若当前持仓数量 >= maxOpenPositions -> 禁止
+- 冷却：cooldownMs=60000；同一根 30m K 线只触发一次
+- 禁止追强：
+  - LONG 禁止：RSI>72 或 priceDistance20>0.08 或 触及供给区（peak zone）
+  - SHORT 禁止：RSI<28 或 priceDistance20<-0.08 或 触及需求区（demand zone）
+
+固定下单参数（写死）：
+- margin=500, leverage=20, side=LONG/SHORT
+- 成交价：markPrice
+- 手续费：0.0004 每边
+
+Entry-LONG（两种，满足其一）：
+1) PRE-PUMP Confirm（起涨前确认）
+- 复用你原本的 long criteria（squeeze/均线重启/动能转强），并要求：
+  - close > EMA10 且 EMA10 上穿/拐头
+  - volNow/volAvg20 > 1.2
+  - 未触及 peak zone（避免冲进供给区追）
+满足后开多，reason 记录数值。
+
+2) CONTINUATION Retest（趋势续航回踩确认，不追突破）
+- regime=TREND_UP 或 RANGE
+- 先进入 watch（不立刻开仓）：
+  - close>EMA10 且 EMA10>EMA20 且 volNow/volAvg20>1.2
+- watch 有效期 12 根 30m 内，等待回踩确认：
+  A) low <= EMA20*(1+0.003) 且 close>=EMA20（回踩不破）
+  B) 随后一根 close>=EMA10（收回）
+  C) 回踩缩量或收回放量（二选一）
+满足后开多。
+
+Entry-SHORT（两种，满足其一）：
+1) PEAK FAIL（供给区失败回落开空，最贴合你图里的顶部绿框）
+- 价格触及 peak zone：high >= peakHigh*(1-0.006)
+- 随后出现失败回落：close < EMA10 且 close < EMA20
+- RSI>=60 或 priceDistance20>0.06（有过热特征）
+- volNow/volAvg20 > 1.2
+满足后开空。
+
+2) EMA20 Breakdown + Retest Fail（跌破20回抽不过开空）
+- regime=TREND_DOWN 或 RANGE
+- breakdown：close < EMA20
+- 1~6 根内回抽：high >= EMA20*(1-0.002) 但收盘仍 < EMA20
+- RSI 45~65（不追极端超卖）
+满足后开空。
+
+注意：
+- 双向同开时优先级：若同一时刻 long 与 short 都满足，以 regime 决策：TREND_UP 只开多；TREND_DOWN 只开空；RANGE 取信号更强（volBurst 更高且更接近均线回踩确认者）。
+
+========================
+C) Exit 规则（双向镜像 + 分批 + 风控）
+========================
+必须实现分批止盈与跟踪止盈，LONG 与 SHORT 镜像：
+
+LONG Exit（沿用你之前的 Exit Plan）：
+- TP1：触及 peak zone 先卖 50%
+- TP2：EMA20 回踩不破 + 二次触及 peak zone 再卖 30%
+- Runner：余下 20% 用 EMA10 trailing；close<EMA20 直接全平；close<EMA10 需下一根确认后全平
+- Stall：连续 4 根收盘站不回 EMA20 且仍浮盈 -> 额外卖 50%（只触发一次）
+- 风控：Red overheat 直接全平；硬止损 stopLossPct=0.03
+
+SHORT Exit（镜像版）：
+- TP1：触及 demand zone（demandLow*(1+0.006)）先买回 50%
+- TP2：回抽 EMA20 失败 + 再触及 demand zone 再买回 30%
+- Runner：余下 20% 用 EMA10 trailing（反向）：只要 close<EMA10 继续持有；close>EMA20 直接全平；close>EMA10 需下一根确认后全平
+- Stall：连续 4 根收盘站回 EMA20 上方且仍浮盈 -> 额外买回 50%（只触发一次）
+- 风控：强反转（close>EMA20 且 RSI 上穿 60）立即全平；硬止损 stopLossPct=0.03
+
+所有部分平仓必须写入 trades log（含 reason 数值、qty、fee、pnl）。
+
+========================
+D) 引擎与数据结构（必须）
+========================
+1) 新文件建议：
+- /src/paper_bi.js：独立账户引擎（状态、开仓/平仓、信号去重、保存）
+- /src/strategy_bi.js：regime + entry/exit 判定（模块化，便于调参）
+- /src/storage.js：复用通用 save/load（支持 paper_bi.json）
+
+2) positions 必须支持：
+- side: "LONG" | "SHORT"
+- entryPrice, avgEntry
+- qtyTotal, qtyRemaining
+- marginUsed（固定 500）
+- leverage（固定 20）
+- exitState（tp1Done/tp2Done/runnerMode/stallDone + 关键时间戳）
+- entryReason, lastActionCandleTime
+
+3) API endpoints（独立命名空间）
+- GET /api/paper_bi/state
+- POST /api/paper_bi/reset
+- POST /api/paper_bi/toggle (pause/resume auto trading)
+- POST /api/paper_bi/closeAll (可选)
+- 后端轮询/调度：每 5 秒更新信号与仓位（取 markPrice + 最新 30m klines）
+
+========================
+E) 前端 paper_bi.html（必须）
+========================
+展示：
+- Account: equity/cash/uPnL/rPnL/fees/auto status
+- 固定参数展示：initial=1000, margin=500, leverage=20, maxPositions=1
+- 当前 regime（可选：对每个 symbol 显示，或只对持仓/候选显示）
+- Positions table：side、symbol、entry、mark、uPnL、tp1/tp2/runner/stall 状态、openedAt
+- Trades log：最近 100 条，带 reason
+- 控制按钮：Reset、Pause/Resume、Close All
+
+提示文案（必须）：
+- “SIMULATION ONLY. No real orders will be placed.”
+
+========================
+F) 最终交付（必须）
+========================
+- 新增文件：/public/paper_bi.html、/public/paper_bi.js、/src/paper_bi.js（以及你需要的 strategy_bi.js）
+- 修改 server.js：新增静态页面与 /api/paper_bi/* 路由，启动时加载 /data/paper_bi.json
+- 修改导航栏（所有页面统一加 Auto Long+Short (20x) 链接）
+- 修改 README：解释双向策略、固定资金与风险、如何重置与暂停
+- 输出所有新增/修改文件的完整内容（不是片段），保证复制到 Replit 后 `npm start` 可运行。
+
+现在开始实现并输出全部相关文件内容。

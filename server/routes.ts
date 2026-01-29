@@ -5,6 +5,7 @@ import { calculateSignal } from "./indicators";
 import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
 import { paperReadyEngine } from "./paper-ready";
+import { paperBiEngine } from "./paper-bi";
 import { paperSettingsSchema } from "@shared/schema";
 import type { TopMover, KlineData, Kline, RegimeInfo, SignalColor } from "@shared/schema";
 
@@ -18,6 +19,7 @@ export async function registerRoutes(
 ): Promise<Server> {
   await paperEngine.initialize();
   await paperReadyEngine.initialize();
+  await paperBiEngine.initialize();
   startTopMoversRefresh();
 
   markPriceInterval = setInterval(async () => {
@@ -415,6 +417,51 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/paper-bi/state", (_req, res) => {
+    try {
+      const state = paperBiEngine.getState();
+      res.json(state);
+    } catch (err) {
+      console.error("Error getting paper-bi state:", err);
+      res.status(500).json({ error: "Failed to get state" });
+    }
+  });
+
+  app.post("/api/paper-bi/reset", async (_req, res) => {
+    try {
+      await paperBiEngine.reset();
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Error resetting paper-bi:", err);
+      res.status(500).json({ error: "Failed to reset" });
+    }
+  });
+
+  app.post("/api/paper-bi/toggle", async (_req, res) => {
+    try {
+      const isPaused = paperBiEngine.togglePause();
+      res.json({ success: true, isPaused });
+    } catch (err) {
+      console.error("Error toggling paper-bi:", err);
+      res.status(500).json({ error: "Failed to toggle" });
+    }
+  });
+
+  app.post("/api/paper-bi/close-all", async (_req, res) => {
+    try {
+      const prices = await getAllMarkPrices();
+      const numericPrices = new Map<string, number>();
+      for (const [symbol, priceStr] of Array.from(prices.entries())) {
+        numericPrices.set(symbol, parseFloat(priceStr));
+      }
+      await paperBiEngine.closeAll(numericPrices);
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Error closing all paper-bi positions:", err);
+      res.status(500).json({ error: "Failed to close all positions" });
+    }
+  });
+
   signalProcessInterval = setInterval(async () => {
     try {
       const topMovers = await getTopMovers(30);
@@ -486,6 +533,26 @@ export async function registerRoutes(
       }
       await paperReadyEngine.updateMarkPrices(numericPrices);
       await paperReadyEngine.checkExits(numericPrices, signalColors);
+
+      for (const ticker of topMovers) {
+        try {
+          const rawKlines = await getKlines(ticker.symbol);
+          const klines: Kline[] = rawKlines.map(k => ({
+            openTime: k.openTime,
+            open: k.open,
+            high: k.high,
+            low: k.low,
+            close: k.close,
+            volume: k.volume,
+            closeTime: k.closeTime,
+          }));
+          const markPriceStr = prices.get(ticker.symbol);
+          const markPrice = markPriceStr ? parseFloat(markPriceStr) : klines[klines.length - 1]?.close || 0;
+          await paperBiEngine.processSignals(ticker.symbol, klines, markPrice);
+        } catch {}
+      }
+      await paperBiEngine.updateMarkPrices(numericPrices);
+      await paperBiEngine.checkExits(numericPrices);
     } catch (err) {
       console.error("Error in signal processing interval:", err);
     }
