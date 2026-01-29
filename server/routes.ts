@@ -14,6 +14,7 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  await paperEngine.initialize();
   startTopMoversRefresh();
 
   markPriceInterval = setInterval(async () => {

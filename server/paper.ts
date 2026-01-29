@@ -1,5 +1,14 @@
 import { config } from "./config";
-import { getKlines } from "./binance";
+import { db } from "./db";
+import { eq } from "drizzle-orm";
+import { 
+  paperTrades, 
+  paperPositions, 
+  paperAccountState,
+  type InsertPaperTrade,
+  type InsertPaperPosition,
+  type InsertPaperAccountState,
+} from "@shared/schema";
 import type { 
   Position, 
   Trade, 
@@ -44,11 +53,177 @@ class PaperTradingEngine {
   private signalTriggers: Map<string, SignalTriggerState> = new Map();
   private tradeCounter: number = 0;
   private klineCache: Map<string, Kline[]> = new Map();
+  private initialized: boolean = false;
+  private saveDebounce: NodeJS.Timeout | null = null;
 
   constructor() {
     this.settings = { ...config.paper };
     this.equity = this.settings.initialEquityUSDT;
     this.cash = this.settings.initialEquityUSDT;
+  }
+
+  async initialize(): Promise<void> {
+    if (this.initialized) return;
+    
+    try {
+      const accountStates = await db.select().from(paperAccountState).limit(1);
+      
+      if (accountStates.length > 0) {
+        const state = accountStates[0];
+        this.cash = state.cash;
+        this.realizedPnl = state.realizedPnl;
+        this.winningTrades = state.winningTrades;
+        this.totalClosedTrades = state.totalClosedTrades;
+        this.isPaused = state.isPaused;
+        this.tradeCounter = state.tradeCounter;
+        console.log(`[PAPER] Loaded account state: cash=$${this.cash.toFixed(2)}, realizedPnl=$${this.realizedPnl.toFixed(2)}`);
+      } else {
+        await this.saveAccountState();
+        console.log("[PAPER] Created new account state in database");
+      }
+
+      const dbPositions = await db.select().from(paperPositions);
+      for (const dbPos of dbPositions) {
+        const position: Position = {
+          id: dbPos.visibleId,
+          symbol: dbPos.symbol,
+          side: dbPos.side as "LONG",
+          entryPrice: dbPos.entryPrice,
+          markPrice: dbPos.markPrice,
+          qty: dbPos.qty,
+          qtyRemaining: dbPos.qtyRemaining,
+          notional: dbPos.notional,
+          leverage: dbPos.leverage,
+          unrealizedPnl: dbPos.unrealizedPnl,
+          unrealizedPnlPercent: dbPos.unrealizedPnlPercent,
+          stopLossPrice: dbPos.stopLossPrice,
+          takeProfitPrice: dbPos.takeProfitPrice,
+          openedAt: dbPos.openedAt,
+          signalReason: dbPos.signalReason,
+          exitPlan: dbPos.exitPlan as ExitPlanState,
+        };
+        this.positions.set(position.symbol, position);
+      }
+      console.log(`[PAPER] Loaded ${this.positions.size} positions from database`);
+
+      const dbTrades = await db.select().from(paperTrades).orderBy(paperTrades.timestamp);
+      for (const dbTrade of dbTrades) {
+        const trade: Trade = {
+          id: dbTrade.visibleId,
+          timestamp: dbTrade.timestamp,
+          symbol: dbTrade.symbol,
+          action: dbTrade.action as "OPEN" | "CLOSE" | "CLOSE_PARTIAL",
+          price: dbTrade.price,
+          qty: dbTrade.qty,
+          notional: dbTrade.notional,
+          fee: dbTrade.fee,
+          pnl: dbTrade.pnl,
+          reason: dbTrade.reason,
+        };
+        this.trades.push(trade);
+      }
+      console.log(`[PAPER] Loaded ${this.trades.length} trades from database`);
+
+      this.initialized = true;
+    } catch (error) {
+      console.error("[PAPER] Failed to initialize from database:", error);
+      this.initialized = true;
+    }
+  }
+
+  private scheduleSave(): void {
+    if (this.saveDebounce) {
+      clearTimeout(this.saveDebounce);
+    }
+    this.saveDebounce = setTimeout(() => {
+      this.saveToDatabase().catch(err => console.error("[PAPER] Save error:", err));
+    }, 2000);
+  }
+
+  private async saveAccountState(): Promise<void> {
+    const state: InsertPaperAccountState = {
+      cash: this.cash,
+      realizedPnl: this.realizedPnl,
+      winningTrades: this.winningTrades,
+      totalClosedTrades: this.totalClosedTrades,
+      isPaused: this.isPaused,
+      tradeCounter: this.tradeCounter,
+    };
+
+    const existing = await db.select().from(paperAccountState).limit(1);
+    if (existing.length > 0) {
+      await db.update(paperAccountState).set(state).where(eq(paperAccountState.id, existing[0].id));
+    } else {
+      await db.insert(paperAccountState).values(state);
+    }
+  }
+
+  private async saveToDatabase(): Promise<void> {
+    try {
+      await this.saveAccountState();
+    } catch (error) {
+      console.error("[PAPER] Failed to save to database:", error);
+    }
+  }
+
+  private async saveTrade(trade: Trade): Promise<void> {
+    try {
+      const dbTrade: InsertPaperTrade = {
+        visibleId: trade.id,
+        timestamp: trade.timestamp,
+        symbol: trade.symbol,
+        action: trade.action,
+        price: trade.price,
+        qty: trade.qty,
+        notional: trade.notional,
+        fee: trade.fee,
+        pnl: trade.pnl,
+        reason: trade.reason,
+      };
+      await db.insert(paperTrades).values(dbTrade);
+    } catch (error) {
+      console.error("[PAPER] Failed to save trade:", error);
+    }
+  }
+
+  private async savePosition(position: Position): Promise<void> {
+    try {
+      const dbPosition: InsertPaperPosition = {
+        visibleId: position.id,
+        symbol: position.symbol,
+        side: position.side,
+        entryPrice: position.entryPrice,
+        markPrice: position.markPrice,
+        qty: position.qty,
+        qtyRemaining: position.qtyRemaining,
+        notional: position.notional,
+        leverage: position.leverage,
+        unrealizedPnl: position.unrealizedPnl,
+        unrealizedPnlPercent: position.unrealizedPnlPercent,
+        stopLossPrice: position.stopLossPrice,
+        takeProfitPrice: position.takeProfitPrice,
+        openedAt: position.openedAt,
+        signalReason: position.signalReason,
+        exitPlan: position.exitPlan,
+      };
+
+      const existing = await db.select().from(paperPositions).where(eq(paperPositions.symbol, position.symbol)).limit(1);
+      if (existing.length > 0) {
+        await db.update(paperPositions).set(dbPosition).where(eq(paperPositions.symbol, position.symbol));
+      } else {
+        await db.insert(paperPositions).values(dbPosition);
+      }
+    } catch (error) {
+      console.error("[PAPER] Failed to save position:", error);
+    }
+  }
+
+  private async deletePosition(symbol: string): Promise<void> {
+    try {
+      await db.delete(paperPositions).where(eq(paperPositions.symbol, symbol));
+    } catch (error) {
+      console.error("[PAPER] Failed to delete position:", error);
+    }
   }
 
   getState(): PaperAccountState {
@@ -81,7 +256,7 @@ class PaperTradingEngine {
     this.settings = { ...this.settings, ...newSettings };
   }
 
-  reset(): void {
+  async reset(): Promise<void> {
     this.equity = this.settings.initialEquityUSDT;
     this.cash = this.settings.initialEquityUSDT;
     this.realizedPnl = 0;
@@ -92,10 +267,20 @@ class PaperTradingEngine {
     this.signalTriggers.clear();
     this.tradeCounter = 0;
     this.klineCache.clear();
+
+    try {
+      await db.delete(paperTrades);
+      await db.delete(paperPositions);
+      await this.saveAccountState();
+      console.log("[PAPER] Database cleared on reset");
+    } catch (error) {
+      console.error("[PAPER] Failed to clear database on reset:", error);
+    }
   }
 
-  togglePause(): boolean {
+  async togglePause(): Promise<boolean> {
     this.isPaused = !this.isPaused;
+    this.scheduleSave();
     return this.isPaused;
   }
 
@@ -206,6 +391,7 @@ class PaperTradingEngine {
         state.peakZonePrice = peakHigh;
         state.peakZoneTime = candleTime;
         state.lastActionCandleTime = candleTime;
+        await this.savePosition(position);
         return;
       }
     }
@@ -225,6 +411,7 @@ class PaperTradingEngine {
           `STALL: ${ep.stallBars} bars close below EMA20. EMA20=${ema20.toFixed(6)}, closes=[${recentClosesStr}]`);
         state.stallDone = true;
         state.lastActionCandleTime = candleTime;
+        await this.savePosition(position);
         return;
       } else if (position.qtyRemaining > 0) {
         await this.closePositionFull(symbol, currentPrice,
@@ -250,6 +437,7 @@ class PaperTradingEngine {
               `TP2: EMA20 retest held + second peak touch. mark=${currentPrice.toFixed(6)}, EMA20=${ema20.toFixed(6)}`);
             state.tp2Done = true;
             state.lastActionCandleTime = candleTime;
+            await this.savePosition(position);
             return;
           }
         }
@@ -360,6 +548,9 @@ class PaperTradingEngine {
     };
 
     this.trades.push(trade);
+    await this.savePosition(position);
+    await this.saveTrade(trade);
+    this.scheduleSave();
     console.log(`[PAPER] Opened ${symbol}: qty=${qty.toFixed(6)}, entry=${entryPrice.toFixed(6)}, capital=$${capitalForTrade.toFixed(2)}`);
   }
 
@@ -396,6 +587,9 @@ class PaperTradingEngine {
     };
 
     this.trades.push(trade);
+    await this.savePosition(position);
+    await this.saveTrade(trade);
+    this.scheduleSave();
     console.log(`[PAPER] Partial close ${symbol}: qty=${actualSellQty.toFixed(6)}, price=${exitPrice.toFixed(6)}, pnl=${netPnl.toFixed(2)}, reason=${reason.substring(0, 50)}...`);
 
     if (position.qtyRemaining <= this.settings.exitPlan.minQty) {
@@ -410,6 +604,7 @@ class PaperTradingEngine {
     const remainingQty = position.qtyRemaining;
     if (remainingQty <= 0) {
       this.positions.delete(symbol);
+      await this.deletePosition(symbol);
       return;
     }
 
@@ -444,6 +639,10 @@ class PaperTradingEngine {
     this.trades.push(trade);
     this.positions.delete(symbol);
     this.klineCache.delete(symbol);
+    
+    await this.deletePosition(symbol);
+    await this.saveTrade(trade);
+    this.scheduleSave();
     
     console.log(`[PAPER] Full close ${symbol}: qty=${remainingQty.toFixed(6)}, price=${exitPrice.toFixed(6)}, pnl=${netPnl.toFixed(2)}, reason=${reason.substring(0, 50)}...`);
   }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pgTable, text, real, integer, boolean, jsonb, serial } from "drizzle-orm/pg-core";
+import { pgTable, text, real, integer, boolean, jsonb, serial, bigint } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 
 export type SignalColor = "GRAY" | "GREEN" | "YELLOW" | "RED";
@@ -174,7 +174,7 @@ export type InsertPaperSettings = z.infer<typeof paperSettingsSchema>;
 export const paperTrades = pgTable("paper_trades", {
   id: serial("id").primaryKey(),
   visibleId: text("visible_id").notNull(),
-  timestamp: integer("timestamp").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
   symbol: text("symbol").notNull(),
   action: text("action").notNull(),
   price: real("price").notNull(),
@@ -200,7 +200,7 @@ export const paperPositions = pgTable("paper_positions", {
   unrealizedPnlPercent: real("unrealized_pnl_percent").notNull(),
   stopLossPrice: real("stop_loss_price").notNull(),
   takeProfitPrice: real("take_profit_price").notNull(),
-  openedAt: integer("opened_at").notNull(),
+  openedAt: bigint("opened_at", { mode: "number" }).notNull(),
   signalReason: text("signal_reason").notNull(),
   exitPlan: jsonb("exit_plan").notNull(),
 });
