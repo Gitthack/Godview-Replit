@@ -31,6 +31,45 @@ interface WatchState {
   retestSeen: boolean;
 }
 
+// SHORT S1 Watch State - waiting for next candle confirmation
+interface ShortS1Watch {
+  symbol: string;
+  startCandleTime: number;
+  peakHigh: number;
+  rejectCandleRsi: number;
+  ema10AtReject: number;
+  ema20AtReject: number;
+  expireCandleTime: number;
+}
+
+// SHORT S2 Watch State - waiting for retest fail
+interface ShortS2Watch {
+  symbol: string;
+  breakdownCandleTime: number;
+  ema20AtBreakdown: number;
+  expireCandleTime: number;
+  retestSeen: boolean;
+}
+
+// SHORT strategy config
+const SHORT_CONFIG = {
+  peakZoneBuffer: 0.006,       // 0.6% peak zone buffer
+  rejectWickBody: 1.5,         // min upper wick / body ratio for rejection
+  shortRetestBand: 0.002,      // 0.2% band for retest detection
+  rsiRejectLevel: 60,          // RSI must cross below this for S1
+  maxDownDist20S1: -0.06,      // max priceDistance20 for S1 (block chase)
+  maxDownDist20S2: -0.08,      // max priceDistance20 for S2
+  minRsiS2: 28,                // min RSI for S2 entry
+  breakdownVolRatio: 1.2,      // min volume ratio for breakdown
+  tp1Pct: 0.5,                 // TP1 closes 50%
+  tp2Pct: 0.3,                 // TP2 closes 30%  
+  runnerPct: 0.2,              // Runner is 20%
+  timeStopBars: 12,            // Time stop after 12 bars
+  stopBuffer: 0.004,           // 0.4% buffer above structure for stop
+  demandZoneBuffer: 0.006,     // 0.6% demand zone buffer
+  cooldownMs: 60000,           // 60s cooldown
+};
+
 function calculateEMA(closes: number[], period: number): number {
   if (closes.length < period) return closes[closes.length - 1] || 0;
   const k = 2 / (period + 1);
@@ -75,6 +114,8 @@ class PaperBiEngine {
   private isPaused: boolean = false;
   private signalTriggers: Map<string, SignalTriggerState> = new Map();
   private watches: Map<string, WatchState> = new Map();
+  private shortS1Watches: Map<string, ShortS1Watch> = new Map();
+  private shortS2Watches: Map<string, ShortS2Watch> = new Map();
   private tradeCounter: number = 0;
   private klineCache: Map<string, Kline[]> = new Map();
   private regimeCache: Map<string, BiRegimeInfo> = new Map();
@@ -305,21 +346,52 @@ class PaperBiEngine {
     close: number;
     high: number;
     low: number;
+    open: number;
+    upperWick: number;
+    body: number;
+    wickBodyRatio: number;
+    ema20Slope: number;
+    prevRsi: number;
+    prevClose: number;
+    prevHigh: number;
+    candleTime: number;
   } | null {
     if (klines.length < 30) return null;
     
     const closes = klines.map(k => k.close);
     const highs = klines.map(k => k.high);
     const lows = klines.map(k => k.low);
+    const opens = klines.map(k => k.open);
     const volumes = klines.map(k => k.volume);
     
-    const close = closes[closes.length - 1];
-    const high = highs[highs.length - 1];
-    const low = lows[lows.length - 1];
+    const lastK = klines[klines.length - 1];
+    const close = lastK.close;
+    const high = lastK.high;
+    const low = lastK.low;
+    const open = lastK.open;
+    const candleTime = lastK.openTime;
+    
+    // Candle structure analysis
+    const upperWick = high - Math.max(open, close);
+    const body = Math.abs(close - open);
+    const wickBodyRatio = body > 0.00001 ? upperWick / body : 0;
+    
     const ema10 = calculateEMA(closes, 10);
     const ema20 = calculateEMA(closes, 20);
     const rsi = calculateRSI(closes);
     const priceDistance20 = (close - ema20) / ema20;
+    
+    // EMA20 slope: compare to average of prev 3
+    const ema20_prev1 = calculateEMA(closes.slice(0, -1), 20);
+    const ema20_prev2 = calculateEMA(closes.slice(0, -2), 20);
+    const ema20_prev3 = calculateEMA(closes.slice(0, -3), 20);
+    const ema20AvgPrev = (ema20_prev1 + ema20_prev2 + ema20_prev3) / 3;
+    const ema20Slope = ema20 - ema20AvgPrev;
+    
+    // Previous candle data
+    const prevClose = closes[closes.length - 2] || close;
+    const prevHigh = highs[highs.length - 2] || high;
+    const prevRsi = calculateRSI(closes.slice(0, -1));
     
     const volNow = volumes[volumes.length - 1];
     const volAvg20 = volumes.slice(-20).reduce((a, b) => a + b, 0) / 20;
@@ -329,7 +401,11 @@ class PaperBiEngine {
     const peakHigh = Math.max(...highs.slice(-lookback));
     const demandLow = Math.min(...lows.slice(-lookback));
 
-    return { ema10, ema20, rsi, priceDistance20, volRatio, peakHigh, demandLow, close, high, low };
+    return { 
+      ema10, ema20, rsi, priceDistance20, volRatio, peakHigh, demandLow, 
+      close, high, low, open, upperWick, body, wickBodyRatio, 
+      ema20Slope, prevRsi, prevClose, prevHigh, candleTime 
+    };
   }
 
   private canTrigger(symbol: string, klines: Kline[]): boolean {
@@ -364,10 +440,13 @@ class PaperBiEngine {
     const regime = this.classifyRegime(klines);
     this.regimeCache.set(symbol, regime);
 
+    // Check SHORT watches first (can trigger even when max positions reached if watch was set)
+    await this.processShortS1Watch(symbol, klines, markPrice, regime);
+    await this.processShortS2Watch(symbol, klines, markPrice, regime);
+
     if (this.positions.has(symbol)) return;
     if (this.positions.size >= PaperBiEngine.MAX_POSITIONS) return;
     if (this.cash < PaperBiEngine.MARGIN_PER_TRADE) {
-      console.log(`[PAPER_BI] SKIP_INSUFFICIENT_CASH: ${symbol} cash=$${this.cash.toFixed(2)}`);
       return;
     }
     if (!this.canTrigger(symbol, klines)) return;
@@ -375,51 +454,279 @@ class PaperBiEngine {
     const ind = this.calculateIndicators(klines);
     if (!ind) return;
 
-    const { ema10, ema20, rsi, priceDistance20, volRatio, peakHigh, demandLow, close, high, low } = ind;
+    const { ema10, ema20, rsi, priceDistance20, volRatio, peakHigh, close, high, wickBodyRatio, open, candleTime } = ind;
 
-    let entrySignal: { side: BiSide; mode: BiEntryMode; reason: string } | null = null;
-
+    // ============ LONG LOGIC (UNCHANGED) ============
     if (regime.regime !== "PARABOLIC_UP" && regime.regime !== "PARABOLIC_DOWN") {
       if (rsi <= 72 && priceDistance20 <= 0.08 && high < peakHigh * (1 - 0.006)) {
         if (close > ema10 && ema10 > ema20 && volRatio > 1.2) {
-          entrySignal = {
-            side: "LONG",
-            mode: "PRE_PUMP_CONFIRM",
-            reason: `LONG PRE_PUMP: Close>${ema10.toFixed(2)}>EMA20, RSI=${rsi.toFixed(1)}, Vol=${volRatio.toFixed(2)}x`
-          };
+          if (regime.regime !== "TREND_DOWN") {
+            const reason = `LONG PRE_PUMP: Close>${ema10.toFixed(2)}>EMA20, RSI=${rsi.toFixed(1)}, Vol=${volRatio.toFixed(2)}x`;
+            await this.openPosition(symbol, "LONG", "PRE_PUMP_CONFIRM", markPrice, reason, ind);
+            this.markTriggered(symbol, candleTime);
+            return;
+          }
         }
       }
+    }
 
-      if (!entrySignal && rsi >= 28 && priceDistance20 >= -0.08 && low > demandLow * (1 + 0.006)) {
-        if (high >= peakHigh * (1 - 0.006) && close < ema10 && close < ema20 && (rsi >= 60 || priceDistance20 > 0.06) && volRatio > 1.2) {
-          entrySignal = {
-            side: "SHORT",
-            mode: "PEAK_FAIL",
-            reason: `SHORT PEAK_FAIL: Touched peak, Close<EMA10<EMA20, RSI=${rsi.toFixed(1)}, Vol=${volRatio.toFixed(2)}x`
-          };
-        }
-      }
+    // ============ NEW SHORT LOGIC ============
+    // Block ALL short entries in PARABOLIC_DOWN (chase prevention)
+    if (regime.regime === "PARABOLIC_DOWN") {
+      return;
+    }
 
-      if (!entrySignal && regime.regime === "TREND_DOWN" && close < ema20 && rsi >= 45 && rsi <= 65) {
-        entrySignal = {
-          side: "SHORT",
-          mode: "EMA20_BREAKDOWN_RETEST",
-          reason: `SHORT EMA20_BREAKDOWN: Close<EMA20, RSI=${rsi.toFixed(1)}, Regime=TREND_DOWN`
+    // Setup S1: Double-Tap Peak Rejection
+    // Check if we should start a S1 watch
+    const peakZone = peakHigh * (1 - SHORT_CONFIG.peakZoneBuffer);
+    const isRejectCandle = wickBodyRatio >= SHORT_CONFIG.rejectWickBody && close <= open;
+    const touchedPeakZone = high >= peakZone;
+    const notChasingDown = priceDistance20 >= SHORT_CONFIG.maxDownDist20S1;
+
+    if (touchedPeakZone && isRejectCandle && notChasingDown && !this.shortS1Watches.has(symbol)) {
+      // Start S1 watch - wait for next candle confirmation
+      const barDuration = 30 * 60 * 1000; // 30m
+      const s1Watch: ShortS1Watch = {
+        symbol,
+        startCandleTime: candleTime,
+        peakHigh,
+        rejectCandleRsi: rsi,
+        ema10AtReject: ema10,
+        ema20AtReject: ema20,
+        expireCandleTime: candleTime + barDuration * 3, // expires in 3 bars
+      };
+      this.shortS1Watches.set(symbol, s1Watch);
+      console.log(`[PAPER_BI] S1 WATCH START ${symbol}: peakHigh=${peakHigh.toFixed(4)}, wickBody=${wickBodyRatio.toFixed(2)}, RSI=${rsi.toFixed(1)}`);
+    }
+
+    // Setup S2: Breakdown -> Retest Fail
+    // Only in non-TREND_UP regime
+    if (regime.regime !== "TREND_UP") {
+      const isBreakdown = close < ema20 && volRatio >= SHORT_CONFIG.breakdownVolRatio;
+      const notChasingDownS2 = rsi >= SHORT_CONFIG.minRsiS2 && priceDistance20 >= SHORT_CONFIG.maxDownDist20S2;
+      
+      if (isBreakdown && notChasingDownS2 && !this.shortS2Watches.has(symbol)) {
+        const barDuration = 30 * 60 * 1000;
+        const s2Watch: ShortS2Watch = {
+          symbol,
+          breakdownCandleTime: candleTime,
+          ema20AtBreakdown: ema20,
+          expireCandleTime: candleTime + barDuration * 6, // expires in 6 bars
+          retestSeen: false,
         };
+        this.shortS2Watches.set(symbol, s2Watch);
+        console.log(`[PAPER_BI] S2 WATCH START ${symbol}: Breakdown close<EMA20, Vol=${volRatio.toFixed(2)}x, EMA20=${ema20.toFixed(4)}`);
       }
     }
+  }
 
-    if (entrySignal) {
-      if (entrySignal.side === "LONG" && (regime.regime === "PARABOLIC_UP" || regime.regime === "TREND_DOWN")) {
-        return;
-      }
-      if (entrySignal.side === "SHORT" && (regime.regime === "PARABOLIC_DOWN" || regime.regime === "TREND_UP")) {
-        return;
-      }
+  // Process SHORT S1 watch - next candle confirmation
+  private async processShortS1Watch(
+    symbol: string,
+    klines: Kline[],
+    markPrice: number,
+    regime: BiRegimeInfo
+  ): Promise<void> {
+    const watch = this.shortS1Watches.get(symbol);
+    if (!watch) return;
 
-      await this.openPosition(symbol, entrySignal.side, entrySignal.mode, markPrice, entrySignal.reason, ind);
-      this.markTriggered(symbol, klines[klines.length - 1].openTime);
+    const ind = this.calculateIndicators(klines);
+    if (!ind) return;
+
+    const { close, high, rsi, ema10, ema20, priceDistance20, candleTime, prevRsi, prevHigh } = ind;
+
+    // Check expiry
+    if (candleTime >= watch.expireCandleTime) {
+      this.shortS1Watches.delete(symbol);
+      console.log(`[PAPER_BI] S1 WATCH EXPIRED ${symbol}`);
+      return;
     }
+
+    // Only check on NEW candle after the reject candle
+    if (candleTime <= watch.startCandleTime) return;
+
+    // Block in PARABOLIC_DOWN
+    if (regime.regime === "PARABOLIC_DOWN") {
+      this.shortS1Watches.delete(symbol);
+      return;
+    }
+    // In TREND_UP, S1 is still allowed but S2 is not
+
+    // Already have position or max reached
+    if (this.positions.has(symbol) || this.positions.size >= PaperBiEngine.MAX_POSITIONS) {
+      this.shortS1Watches.delete(symbol);
+      return;
+    }
+
+    // Confirmation conditions:
+    // C) nextClose < EMA10 (stricter: < EMA20)
+    const closeConfirm = close < ema10;
+    
+    // D) RSI dropped from high and crossed below 60, OR RSI divergence (lower high in price + lower RSI)
+    const rsiDropped = watch.rejectCandleRsi > SHORT_CONFIG.rsiRejectLevel && rsi < SHORT_CONFIG.rsiRejectLevel;
+    const rsiDivergence = prevHigh > high && prevRsi > rsi; // lower high in price, lower RSI
+    const momentumConfirm = rsiDropped || rsiDivergence;
+    
+    // E) Not chasing - recheck
+    const notChasing = priceDistance20 >= SHORT_CONFIG.maxDownDist20S1;
+
+    if (closeConfirm && momentumConfirm && notChasing) {
+      const reason = `SHORT S1 (Double-Tap Peak Rejection): peakHigh=${watch.peakHigh.toFixed(4)}, ` +
+        `wickBody=${((ind.upperWick || 0) / Math.max(ind.body || 0.0001, 0.0001)).toFixed(2)}, ` +
+        `RSI=${watch.rejectCandleRsi.toFixed(1)}->${rsi.toFixed(1)}, ` +
+        `Close<EMA10=${ema10.toFixed(4)}, Vol=${ind.volRatio.toFixed(2)}x`;
+
+      // Structure stop for S1: peakHigh * (1 + stopBuffer)
+      const structureStop = watch.peakHigh * (1 + SHORT_CONFIG.stopBuffer);
+
+      await this.openShortPosition(symbol, "PEAK_FAIL", markPrice, reason, ind, structureStop);
+      this.shortS1Watches.delete(symbol);
+      this.markTriggered(symbol, candleTime);
+    }
+  }
+
+  // Process SHORT S2 watch - retest fail
+  private async processShortS2Watch(
+    symbol: string,
+    klines: Kline[],
+    markPrice: number,
+    regime: BiRegimeInfo
+  ): Promise<void> {
+    const watch = this.shortS2Watches.get(symbol);
+    if (!watch) return;
+
+    const ind = this.calculateIndicators(klines);
+    if (!ind) return;
+
+    const { close, high, rsi, ema10, ema20, priceDistance20, candleTime, ema20Slope } = ind;
+
+    // Check expiry
+    if (candleTime >= watch.expireCandleTime) {
+      this.shortS2Watches.delete(symbol);
+      console.log(`[PAPER_BI] S2 WATCH EXPIRED ${symbol}`);
+      return;
+    }
+
+    // Block in PARABOLIC_DOWN or TREND_UP
+    if (regime.regime === "PARABOLIC_DOWN" || regime.regime === "TREND_UP") {
+      this.shortS2Watches.delete(symbol);
+      return;
+    }
+
+    // Already have position or max reached
+    if (this.positions.has(symbol) || this.positions.size >= PaperBiEngine.MAX_POSITIONS) {
+      this.shortS2Watches.delete(symbol);
+      return;
+    }
+
+    // Only check on NEW candle after breakdown
+    if (candleTime <= watch.breakdownCandleTime) return;
+
+    // Step B: Check for retest (high touches EMA20 zone)
+    const ema20Zone = watch.ema20AtBreakdown * (1 - SHORT_CONFIG.shortRetestBand);
+    if (!watch.retestSeen && high >= ema20Zone) {
+      watch.retestSeen = true;
+      console.log(`[PAPER_BI] S2 RETEST SEEN ${symbol}: high=${high.toFixed(4)} >= EMA20zone=${ema20Zone.toFixed(4)}`);
+    }
+
+    // Step C+D: If retest seen, check for fail
+    if (watch.retestSeen) {
+      const retestFailed = close < ema20 && close < ema10;
+      const ema20SlopeNeg = ema20Slope < 0;
+      const notChasing = rsi >= SHORT_CONFIG.minRsiS2 && priceDistance20 >= SHORT_CONFIG.maxDownDist20S2;
+
+      if (retestFailed && ema20SlopeNeg && notChasing) {
+        const reason = `SHORT S2 (Breakdown Retest Fail): EMA20breakdown=${watch.ema20AtBreakdown.toFixed(4)}, ` +
+          `retest high=${high.toFixed(4)}, Close=${close.toFixed(4)}<EMA10=${ema10.toFixed(4)}<EMA20=${ema20.toFixed(4)}, ` +
+          `RSI=${rsi.toFixed(1)}, Slope=${ema20Slope.toFixed(6)}`;
+
+        // Structure stop for S2: EMA20 at breakdown * (1 + stopBuffer)
+        const structureStop = watch.ema20AtBreakdown * (1 + SHORT_CONFIG.stopBuffer);
+
+        await this.openShortPosition(symbol, "EMA20_BREAKDOWN_RETEST", markPrice, reason, ind, structureStop);
+        this.shortS2Watches.delete(symbol);
+        this.markTriggered(symbol, candleTime);
+      }
+    }
+  }
+
+  // Open SHORT position with structure stop
+  private async openShortPosition(
+    symbol: string,
+    mode: BiEntryMode,
+    markPrice: number,
+    reason: string,
+    ind: NonNullable<ReturnType<typeof this.calculateIndicators>>,
+    structureStop: number
+  ): Promise<void> {
+    const margin = PaperBiEngine.MARGIN_PER_TRADE;
+    const notional = margin * PaperBiEngine.LEVERAGE;
+
+    const { price: entryPrice, slippagePct } = await getExecutionPrice(symbol, "SELL", notional, markPrice);
+
+    const qty = notional / entryPrice;
+    const fee = notional * PaperBiEngine.FEE_RATE;
+
+    this.cash -= margin + fee;
+    this.totalFees += fee;
+    this.tradeCounter++;
+
+    const position: PaperBiPosition = {
+      id: `bi-pos-${this.tradeCounter}`,
+      symbol,
+      side: "SHORT",
+      entryPrice,
+      markPrice: entryPrice,
+      qty,
+      qtyRemaining: qty,
+      notional,
+      leverage: PaperBiEngine.LEVERAGE,
+      marginUsed: margin,
+      unrealizedPnl: 0,
+      unrealizedPnlPercent: 0,
+      stopLossPrice: structureStop,
+      openedAt: Date.now(),
+      signalReason: `${reason} | Slippage: ${slippagePct.toFixed(3)}%`,
+      entryMode: mode,
+      exitPlan: {
+        tp1Done: false,
+        tp2Done: false,
+        stallDone: false,
+        runnerMode: false,
+        peakHigh: ind.peakHigh,
+        demandLow: ind.demandLow,
+        stallCount: 0,
+        lastActionCandleTime: 0,
+        ema10: ind.ema10,
+        ema20: ind.ema20,
+        openCandleTime: ind.candleTime,
+        structureStop,
+        originalQty: qty,
+      },
+    };
+
+    this.positions.set(symbol, position);
+    await this.savePosition(position);
+
+    const trade: PaperBiTrade = {
+      id: `bi-trade-${this.tradeCounter}`,
+      timestamp: Date.now(),
+      symbol,
+      side: "SHORT",
+      action: "OPEN_SHORT",
+      price: entryPrice,
+      qty,
+      notional,
+      fee,
+      pnl: null,
+      reason: `${reason} | Slippage: ${slippagePct.toFixed(3)}%`,
+    };
+
+    this.trades.push(trade);
+    await this.saveTrade(trade);
+    this.scheduleSave();
+
+    console.log(`[PAPER_BI] OPEN SHORT ${symbol} @ $${entryPrice.toFixed(4)}, slip=${slippagePct.toFixed(3)}%, stop=$${structureStop.toFixed(4)}, margin=$${margin}`);
   }
 
   private async openPosition(
@@ -596,53 +903,77 @@ class PaperBiEngine {
         }
 
       } else {
-        if (price >= position.stopLossPrice) {
-          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_SL", `Stop loss hit @ $${price.toFixed(4)}`);
+        // ============ NEW SHORT EXIT LOGIC ============
+        
+        // Structure Stop (replaces fixed 3% stop)
+        const structureStop = position.exitPlan.structureStop || position.stopLossPrice;
+        if (price >= structureStop) {
+          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_STOP", 
+            `Structure stop hit @ $${price.toFixed(4)} >= stop $${structureStop.toFixed(4)}`);
           continue;
         }
 
-        const demandZone = demandLow * (1 + 0.006);
-        if (!position.exitPlan.tp1Done && close <= demandZone) {
-          const buyQty = position.qtyRemaining * 0.5;
-          await this.closePosition(symbol, buyQty, price, "CLOSE_TP1", `TP1 50% @ demand zone $${demandZone.toFixed(4)}`);
+        // Calculate bars held for time stop
+        const barDuration = 30 * 60 * 1000; // 30m
+        // Ensure we use candle time, not real time - round openedAt to candle boundary if openCandleTime not set
+        const openCandleTime = position.exitPlan.openCandleTime || 
+          Math.floor(position.openedAt / barDuration) * barDuration;
+        const barsHeld = Math.floor((currentCandle - openCandleTime) / barDuration);
+        position.exitPlan.barsHeld = barsHeld;
+
+        // Time Stop: 12 bars without TP1 -> full close
+        if (!position.exitPlan.tp1Done && barsHeld >= SHORT_CONFIG.timeStopBars) {
+          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_TIME", 
+            `Time stop: ${barsHeld} bars held without TP1, price=$${price.toFixed(4)}`);
+          continue;
+        }
+
+        // Calculate targets
+        const demandZone = demandLow * (1 + SHORT_CONFIG.demandZoneBuffer);
+        const ema20Touch = close <= ema20;
+        const demandTouch = close <= demandZone;
+        
+        // Use originalQty for correct proportional sizing (50/30/20 split)
+        const originalQty = position.exitPlan.originalQty || position.qty;
+        
+        // TP1: 50% of original when price touches EMA20 OR demand zone (whichever first)
+        if (!position.exitPlan.tp1Done && (ema20Touch || demandTouch)) {
+          const buyQty = Math.min(originalQty * SHORT_CONFIG.tp1Pct, position.qtyRemaining);
+          const target = demandTouch ? `demand zone $${demandZone.toFixed(4)}` : `EMA20 $${ema20.toFixed(4)}`;
+          await this.closePosition(symbol, buyQty, price, "CLOSE_TP1", 
+            `TP1 ${(SHORT_CONFIG.tp1Pct*100).toFixed(0)}% @ ${target}, close=$${close.toFixed(4)}`);
           position.exitPlan.tp1Done = true;
           position.exitPlan.lastActionCandleTime = currentCandle;
           continue;
         }
 
-        if (position.exitPlan.tp1Done && !position.exitPlan.tp2Done && close <= demandZone) {
-          const buyQty = position.qtyRemaining * 0.6;
-          await this.closePosition(symbol, buyQty, price, "CLOSE_TP2", `TP2 30% @ second demand touch`);
+        // TP2: 30% of original when price touches demand zone (after TP1)
+        if (position.exitPlan.tp1Done && !position.exitPlan.tp2Done && demandTouch) {
+          const buyQty = Math.min(originalQty * SHORT_CONFIG.tp2Pct, position.qtyRemaining);
+          await this.closePosition(symbol, buyQty, price, "CLOSE_TP2", 
+            `TP2 ${(SHORT_CONFIG.tp2Pct*100).toFixed(0)}% @ demand zone $${demandZone.toFixed(4)}`);
           position.exitPlan.tp2Done = true;
           position.exitPlan.runnerMode = true;
           position.exitPlan.lastActionCandleTime = currentCandle;
           continue;
         }
 
+        // Runner: remaining 20%
         if (position.exitPlan.runnerMode) {
+          // Exit immediately if close > EMA20 (strong reversal)
           if (close > ema20) {
-            await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", `Runner exit: Close>EMA20`);
+            await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", 
+              `Runner exit: Close $${close.toFixed(4)} > EMA20 $${ema20.toFixed(4)} (strong reversal)`);
             continue;
           }
+          
+          // Exit if close > EMA10 for 2 consecutive candles
           if (close > ema10) {
             position.exitPlan.stallCount++;
             if (position.exitPlan.stallCount >= 2) {
-              await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", `Runner exit: Close>EMA10 confirmed`);
+              await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", 
+                `Runner exit: Close $${close.toFixed(4)} > EMA10 $${ema10.toFixed(4)} confirmed (2 bars)`);
               continue;
-            }
-          } else {
-            position.exitPlan.stallCount = 0;
-          }
-        }
-
-        if (!position.exitPlan.stallDone && position.unrealizedPnl > 0) {
-          if (close > ema20) {
-            position.exitPlan.stallCount++;
-            if (position.exitPlan.stallCount >= 4) {
-              const buyQty = position.qtyRemaining * 0.5;
-              await this.closePosition(symbol, buyQty, price, "CLOSE_STALL", `Stall exit 50%: 4 bars above EMA20 with profit`);
-              position.exitPlan.stallDone = true;
-              position.exitPlan.lastActionCandleTime = currentCandle;
             }
           } else {
             position.exitPlan.stallCount = 0;
@@ -728,6 +1059,8 @@ class PaperBiEngine {
     this.isPaused = false;
     this.signalTriggers.clear();
     this.watches.clear();
+    this.shortS1Watches.clear();
+    this.shortS2Watches.clear();
     this.tradeCounter = 0;
 
     try {

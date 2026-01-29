@@ -438,6 +438,11 @@ export interface BiExitPlanState {
   lastActionCandleTime: number;
   ema10: number;
   ema20: number;
+  // SHORT-specific fields
+  openCandleTime?: number;
+  structureStop?: number;
+  barsHeld?: number;
+  originalQty?: number;
 }
 
 export const paperBiTrades = pgTable("paper_bi_trades", {

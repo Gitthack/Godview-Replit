@@ -1,0 +1,71 @@
+请优化现有项目（Paper Bi (Auto Long+Short 20x)的 SHORT 策略：LONG 策略保持完全不变。目标：减少逆势空与追跌空，只做更稳的“供给区二次失败”与“破位回抽失败”两类空头形态。所有交易为模拟（paper trading only）。
+
+========================
+1) SHORT 仅允许两种 Setup
+========================
+使用 30m K 线 + EMA10/EMA20 + RSI14 + 成交量。
+
+Setup S1：Double-Tap Peak Rejection（供给区二次失败）
+- 条件：
+  A) 触及 peak zone：high >= peakHigh*(1-peakZoneBuffer)；peakZoneBuffer 默认 0.006
+  B) 出现拒绝 K：upperWick/body >= 1.5 且 close <= open（或 close 位于K线下 35%区间）
+  C) 必须“下一根确认转弱”：nextClose < EMA10（更严格：nextClose < EMA20）
+  D) 动能确认：RSI 从高位回落并下穿 60；或检测 RSI 顶背离（price HH 但 RSI LH）
+  E) 禁止追跌：priceDistance20 >= -0.06
+- 入场：满足 A+B 后进入 watch，等 C+D 成立才开空（markPrice 成交）。
+- 记录 reason：peakHigh、upperWick/body、RSI、EMA10/EMA20、volNow/volAvg。
+
+Setup S2：Breakdown -> Retest Fail（跌破20回抽失败）
+- 条件：
+  A) breakdown：close < EMA20 且 volNow/volAvg20 >= 1.2
+  B) 1~6 根内回抽：high >= EMA20*(1-shortRetestBand)，shortRetestBand 默认 0.002
+  C) 回抽失败：retestClose < EMA20 且 retestClose < EMA10
+  D) EMA20 斜率转负：EMA20_now < mean(EMA20_prev1..prev3)
+  E) 禁止追跌：RSI >= 28 且 priceDistance20 >= -0.08
+- 入场：在“回抽失败”那根收盘后开空（markPrice）。
+
+========================
+2) SHORT 的 Regime 过滤（很重要）
+========================
+- 在 TREND_UP（EMA20 上行且过去 48 根里 >= 32 根 close>EMA20）：
+  - 只允许 Setup S1；Setup S2 禁止（避免强趋势里空破位）
+- 在 PARABOLIC_DOWN（RSI<=22 或 priceDistance20<=-0.10 或 burstPct3<=-0.18）：
+  - 禁止任何新开空（避免追跌）
+- 同一 symbol 不允许同时 long 与 short；已有仓位则 short entry 跳过。
+
+========================
+3) SHORT Exit（更快落袋 + 结构止损 + 时间止损）
+========================
+定义 demandLow = 最近 96 根最低 low；demandZoneBuffer=0.006
+- TP1：价格触及 EMA20 或 demand zone（二者先到）-> 平 50%
+- TP2：触及 demand zone -> 再平 30%
+- Runner：剩余 20%：
+  - 持仓条件：close < EMA10
+  - 若 close > EMA10 且下一根仍 > EMA10 -> 全平
+  - 若 close > EMA20 -> 直接全平（强反转）
+- 结构止损（替代固定 3%）：
+  - S1：stop = peakHigh*(1+0.004)
+  - S2：stop = EMA20*(1+0.004)（以入场时 EMA20 为准）
+- 时间止损：
+  - 开仓后 12 根 30m 仍未触发 TP1 -> 全平（或至少减仓 50%）
+- 所有 exit 必须写 trades log：CLOSE_TP1 / CLOSE_TP2 / CLOSE_RUNNER / CLOSE_STOP / CLOSE_TIME，并带数值理由。
+
+========================
+4) 工程要求
+========================
+- LONG 策略逻辑、参数、触发不改动。
+- 只替换 SHORT 的 entry/exit 与相关 config。
+- config.shortStrategy 新增/更新：
+  - shortRetestBand=0.002
+  - peakZoneBuffer=0.006
+  - rejectWickBody=1.5
+  - rsiRejectLevel=60
+  - maxDownDist20Entry=-0.08
+  - maxDownDist20S1=-0.06
+  - tp1Pct=0.5 tp2Pct=0.3 runnerPct=0.2
+  - timeStopBars=12
+  - stopBuffer=0.004
+  - cooldownMs=60000
+- UI 里 short 的 reason 要可读，方便我复盘为什么触发/为什么没触发。
+
+输出所有修改/新增文件完整内容，确保 npm start 可运行。所有交易为模拟。
