@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { eq } from "drizzle-orm";
 import { getExecutionPrice } from "./binance";
 import { 
   paperBiTrades, 
@@ -58,7 +59,7 @@ function calculateRSI(closes: number[], period: number = 14): number {
 class PaperBiEngine {
   private static readonly INITIAL_CAPITAL = 1000;
   private static readonly MARGIN_PER_TRADE = 500;
-  private static readonly LEVERAGE = 20;
+  private static readonly LEVERAGE = 15;
   private static readonly MAX_POSITIONS = 1;
   private static readonly STOP_LOSS_PCT = 0.03;
   private static readonly FEE_RATE = 0.0004;
@@ -172,7 +173,7 @@ class PaperBiEngine {
       if (existing.length > 0) {
         await db.update(paperBiAccountState)
           .set(stateData)
-          .where({ id: existing[0].id } as any);
+          .where(eq(paperBiAccountState.id, existing[0].id));
       } else {
         await db.insert(paperBiAccountState).values(stateData);
       }
@@ -229,9 +230,9 @@ class PaperBiEngine {
         exitPlan: position.exitPlan,
       };
       
-      const existing = await db.select().from(paperBiPositions).where({ symbol: position.symbol } as any).limit(1);
+      const existing = await db.select().from(paperBiPositions).where(eq(paperBiPositions.symbol, position.symbol)).limit(1);
       if (existing.length > 0) {
-        await db.update(paperBiPositions).set(insertData).where({ id: existing[0].id } as any);
+        await db.update(paperBiPositions).set(insertData).where(eq(paperBiPositions.id, existing[0].id));
       } else {
         await db.insert(paperBiPositions).values(insertData);
       }
@@ -242,7 +243,7 @@ class PaperBiEngine {
 
   private async deletePosition(symbol: string): Promise<void> {
     try {
-      await db.delete(paperBiPositions).where({ symbol } as any);
+      await db.delete(paperBiPositions).where(eq(paperBiPositions.symbol, symbol));
     } catch (error) {
       console.error("[PAPER_BI] Failed to delete position:", error);
     }
@@ -734,7 +735,7 @@ class PaperBiEngine {
       await db.delete(paperBiTrades);
       const existing = await db.select().from(paperBiAccountState).limit(1);
       if (existing.length > 0) {
-        await db.delete(paperBiAccountState).where({ id: existing[0].id } as any);
+        await db.delete(paperBiAccountState).where(eq(paperBiAccountState.id, existing[0].id));
       }
       await this.saveAccountState();
       console.log("[PAPER_BI] Account reset complete");

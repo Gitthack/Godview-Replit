@@ -301,7 +301,7 @@ export default function PaperBi() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <ArrowUpDown className="w-6 h-6 text-primary" />
-            Paper Bi (Auto Long+Short 20x)
+            Paper Bi (Auto Long+Short {state?.params?.leverage || 15}x)
           </h1>
           <p className="text-sm text-muted-foreground">Bi-directional auto trading - Regime-based entries</p>
         </div>

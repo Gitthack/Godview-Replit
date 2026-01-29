@@ -1,5 +1,6 @@
 import { config } from "./config";
 import { db } from "./db";
+import { eq } from "drizzle-orm";
 import { getExecutionPrice } from "./binance";
 import { 
   paperReadyTrades, 
@@ -116,7 +117,11 @@ class PaperReadyEngine {
         this.trades.push(trade);
         this.totalFees += dbTrade.fee;
       }
-      console.log(`[PAPER_READY] Loaded ${this.trades.length} trades from database`);
+      
+      if (this.trades.length > 0 && this.tradeCounter < this.trades.length) {
+        this.tradeCounter = this.trades.length;
+      }
+      console.log(`[PAPER_READY] Loaded ${this.trades.length} trades from database, counter=${this.tradeCounter}`);
 
       this.initialized = true;
     } catch (error) {
@@ -140,7 +145,7 @@ class PaperReadyEngine {
       if (existing.length > 0) {
         await db.update(paperReadyAccountState)
           .set(stateData)
-          .where({ id: existing[0].id } as any);
+          .where(eq(paperReadyAccountState.id, existing[0].id));
       } else {
         await db.insert(paperReadyAccountState).values(stateData);
       }
@@ -193,9 +198,9 @@ class PaperReadyEngine {
         signalReason: position.signalReason,
       };
       
-      const existing = await db.select().from(paperReadyPositions).where({ symbol: position.symbol } as any).limit(1);
+      const existing = await db.select().from(paperReadyPositions).where(eq(paperReadyPositions.symbol, position.symbol)).limit(1);
       if (existing.length > 0) {
-        await db.update(paperReadyPositions).set(insertData).where({ id: existing[0].id } as any);
+        await db.update(paperReadyPositions).set(insertData).where(eq(paperReadyPositions.id, existing[0].id));
       } else {
         await db.insert(paperReadyPositions).values(insertData);
       }
@@ -206,7 +211,7 @@ class PaperReadyEngine {
 
   private async deletePosition(symbol: string): Promise<void> {
     try {
-      await db.delete(paperReadyPositions).where({ symbol } as any);
+      await db.delete(paperReadyPositions).where(eq(paperReadyPositions.symbol, symbol));
     } catch (error) {
       console.error("[PAPER_READY] Failed to delete position:", error);
     }
