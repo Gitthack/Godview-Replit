@@ -113,6 +113,30 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/commodities", async (req, res) => {
+    try {
+      const prices = await getAllMarkPrices();
+      const commodities: Array<{ symbol: string; name: string; price: number; change24h?: number }> = [];
+      
+      const goldPriceStr = prices.get("PAXGUSDT");
+      if (goldPriceStr) {
+        const tickers = await getTopMovers(200);
+        const goldTicker = tickers.find(t => t.symbol === "PAXGUSDT");
+        commodities.push({
+          symbol: "PAXGUSDT",
+          name: "Gold (PAXG)",
+          price: parseFloat(goldPriceStr),
+          change24h: goldTicker ? parseFloat(goldTicker.priceChangePercent) : undefined,
+        });
+      }
+      
+      res.json(commodities);
+    } catch (err) {
+      console.error("Error fetching commodities:", err);
+      res.status(500).json({ error: "Failed to fetch commodities" });
+    }
+  });
+
   app.get("/api/klines", async (req, res) => {
     try {
       const symbol = req.query.symbol as string;

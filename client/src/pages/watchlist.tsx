@@ -4,9 +4,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { TrendingUp, TrendingDown, Activity, AlertCircle, Zap } from "lucide-react";
+import { TrendingUp, TrendingDown, Activity, AlertCircle, Zap, Coins } from "lucide-react";
 import type { TopMover, KlineData } from "@shared/schema";
 import { ChartModal } from "@/components/chart-modal";
+
+interface Commodity {
+  symbol: string;
+  name: string;
+  price: number;
+  change24h?: number;
+}
 
 function SignalBadge({ color, symbol }: { color: string; symbol?: string }) {
   const variants: Record<string, { bg: string; text: string; label: string }> = {
@@ -166,6 +173,12 @@ export default function Watchlist() {
     staleTime: 5000,
   });
 
+  const { data: commodities } = useQuery<Commodity[]>({
+    queryKey: ["/api/commodities"],
+    refetchInterval: 10000,
+    staleTime: 8000,
+  });
+
   const { data: klineData, isLoading: klineLoading } = useQuery<KlineData>({
     queryKey: ["/api/klines", selectedSymbol],
     queryFn: async () => {
@@ -243,6 +256,44 @@ export default function Watchlist() {
             </CardContent>
           </Card>
         </div>
+
+        {commodities && commodities.length > 0 && (
+          <Card className="bg-amber-500/5 border-amber-500/20">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Coins className="w-4 h-4 text-amber-400" />
+                Commodities
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-3 pt-0">
+              <div className="flex flex-wrap gap-4">
+                {commodities.map((commodity) => (
+                  <div
+                    key={commodity.symbol}
+                    className="flex items-center gap-3 bg-background/50 rounded-md px-3 py-2 cursor-pointer hover:bg-background/80 transition-colors"
+                    onClick={() => setSelectedSymbol(commodity.symbol)}
+                    data-testid={`commodity-${commodity.symbol}`}
+                  >
+                    <div className="w-8 h-8 rounded-full bg-amber-500/20 flex items-center justify-center">
+                      <span className="text-amber-400 text-sm font-bold">Au</span>
+                    </div>
+                    <div>
+                      <div className="text-sm font-medium">{commodity.name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-mono">${commodity.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        {commodity.change24h !== undefined && (
+                          <span className={`text-xs font-mono ${commodity.change24h >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                            {commodity.change24h >= 0 ? "+" : ""}{commodity.change24h.toFixed(2)}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {readySignals.length > 0 && (
           <Card className="border-primary/30">
