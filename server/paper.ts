@@ -66,16 +66,15 @@ class PaperTradingEngine {
   private saveDebounce: NodeJS.Timeout | null = null;
   private activeWatches: Map<string, WatchState> = new Map();
 
-  private static readonly MANUAL_INITIAL_CAPITAL = 1000;
-  private static readonly MANUAL_MAX_PER_POSITION = 500;
-  private static readonly MANUAL_LEVERAGE = 20;
-  private manualCash: number = PaperTradingEngine.MANUAL_INITIAL_CAPITAL;
-  private manualRealizedPnl: number = 0;
+  private static readonly INITIAL_CAPITAL = 1000;
+  private static readonly MAX_PER_POSITION = 500;
+  private static readonly FIXED_LEVERAGE = 20;
+  private static readonly MAX_POSITIONS = 5;
 
   constructor() {
     this.settings = { ...config.paper };
-    this.equity = this.settings.initialEquityUSDT;
-    this.cash = this.settings.initialEquityUSDT;
+    this.equity = PaperTradingEngine.INITIAL_CAPITAL;
+    this.cash = PaperTradingEngine.INITIAL_CAPITAL;
   }
 
   async initialize(): Promise<void> {
@@ -92,9 +91,7 @@ class PaperTradingEngine {
         this.totalClosedTrades = state.totalClosedTrades;
         this.isPaused = state.isPaused;
         this.tradeCounter = state.tradeCounter;
-        this.manualCash = state.manualCash ?? PaperTradingEngine.MANUAL_INITIAL_CAPITAL;
-        this.manualRealizedPnl = state.manualRealizedPnl ?? 0;
-        console.log(`[PAPER] Loaded account state: cash=$${this.cash.toFixed(2)}, realizedPnl=$${this.realizedPnl.toFixed(2)}, manualCash=$${this.manualCash.toFixed(2)}`);
+        console.log(`[PAPER] Loaded account state: cash=$${this.cash.toFixed(2)}, realizedPnl=$${this.realizedPnl.toFixed(2)}`);
       } else {
         await this.saveAccountState();
         console.log("[PAPER] Created new account state in database");
@@ -172,8 +169,8 @@ class PaperTradingEngine {
       totalClosedTrades: this.totalClosedTrades,
       isPaused: this.isPaused,
       tradeCounter: this.tradeCounter,
-      manualCash: this.manualCash,
-      manualRealizedPnl: this.manualRealizedPnl,
+      manualCash: this.cash,
+      manualRealizedPnl: this.realizedPnl,
     };
 
     const existing = await db.select().from(paperAccountState).limit(1);
@@ -286,14 +283,15 @@ class PaperTradingEngine {
       isPaused: this.isPaused,
       activeWatches: Array.from(this.activeWatches.values()),
       manualCapital: {
-        initialCapital: PaperTradingEngine.MANUAL_INITIAL_CAPITAL,
-        cash: this.manualCash,
-        realizedPnl: this.manualRealizedPnl,
-        unrealizedPnl: manualUnrealizedPnl,
-        equity: this.manualCash + manualUnrealizedPnl,
-        maxPerPosition: PaperTradingEngine.MANUAL_MAX_PER_POSITION,
-        leverage: PaperTradingEngine.MANUAL_LEVERAGE,
-        positionsCount: manualPositionsCount,
+        initialCapital: PaperTradingEngine.INITIAL_CAPITAL,
+        cash: this.cash,
+        realizedPnl: this.realizedPnl,
+        unrealizedPnl: unrealizedPnl,
+        equity: this.cash + unrealizedPnl,
+        maxPerPosition: PaperTradingEngine.MAX_PER_POSITION,
+        leverage: PaperTradingEngine.FIXED_LEVERAGE,
+        positionsCount: this.positions.size,
+        maxPositions: PaperTradingEngine.MAX_POSITIONS,
       },
     };
   }
@@ -307,8 +305,8 @@ class PaperTradingEngine {
   }
 
   async reset(): Promise<void> {
-    this.equity = this.settings.initialEquityUSDT;
-    this.cash = this.settings.initialEquityUSDT;
+    this.equity = PaperTradingEngine.INITIAL_CAPITAL;
+    this.cash = PaperTradingEngine.INITIAL_CAPITAL;
     this.realizedPnl = 0;
     this.positions.clear();
     this.trades = [];
@@ -405,7 +403,7 @@ class PaperTradingEngine {
 
     if (!shouldTrigger) return;
     if (!this.canTriggerSignal(symbol, candleTime)) return;
-    if (this.positions.size >= this.settings.maxOpenPositions) return;
+    if (this.positions.size >= PaperTradingEngine.MAX_POSITIONS) return;
     
     if (regime === "CONTINUATION") {
       await this.startContinuationWatch(symbol, candleTime, rawKlines);
@@ -490,7 +488,7 @@ class PaperTradingEngine {
       watch.reclaimSeen = true;
       console.log(`[PAPER] ${symbol}: EMA reclaim after retest - triggering entry`);
       
-      if (this.positions.size < this.settings.maxOpenPositions) {
+      if (this.positions.size < PaperTradingEngine.MAX_POSITIONS) {
         const cachedKlines = this.klineCache.get(symbol);
         const avgAmplitude = this.calculateAvgAmplitude(klines);
         await this.openPosition(symbol, currentPrice, avgAmplitude, "GREEN", cachedKlines, "CONTINUATION_RETEST", "CONTINUATION");
@@ -642,16 +640,23 @@ class PaperTradingEngine {
     entryMode: EntryMode = "PRE_PUMP_CONFIRM",
     regime: Regime = "PRE_PUMP"
   ): Promise<void> {
-    const capitalForTrade = this.settings.capitalPerTrade;
+    const capitalForTrade = PaperTradingEngine.MAX_PER_POSITION;
+    const fixedLeverage = PaperTradingEngine.FIXED_LEVERAGE;
+    
     if (this.cash < capitalForTrade) {
       console.log(`[PAPER] Skip ${symbol}: insufficient cash ($${this.cash.toFixed(2)} < $${capitalForTrade})`);
+      return;
+    }
+
+    if (this.positions.size >= PaperTradingEngine.MAX_POSITIONS) {
+      console.log(`[PAPER] Skip ${symbol}: max positions reached (${PaperTradingEngine.MAX_POSITIONS})`);
       return;
     }
 
     const stopDistancePct = Math.max(avgAmplitude * 2, this.settings.minStopLossPct);
     const takeProfitPct = stopDistancePct * this.settings.takeProfitRR;
 
-    const positionNotional = capitalForTrade * this.settings.leverage;
+    const positionNotional = capitalForTrade * fixedLeverage;
     const marginRequired = capitalForTrade;
     
     if (marginRequired > this.cash) return;
@@ -695,7 +700,7 @@ class PaperTradingEngine {
       qty,
       qtyRemaining: qty,
       notional: actualNotional,
-      leverage: this.settings.leverage,
+      leverage: fixedLeverage,
       unrealizedPnl: 0,
       unrealizedPnlPercent: 0,
       stopLossPrice: entryPrice * (1 - stopDistancePct),
@@ -902,8 +907,8 @@ class PaperTradingEngine {
     slPct?: number,
     tpPct?: number
   ): Promise<{ ok: boolean; error?: string; position?: Position; trade?: Trade }> {
-    const fixedLeverage = PaperTradingEngine.MANUAL_LEVERAGE;
-    const maxMarginPerPosition = PaperTradingEngine.MANUAL_MAX_PER_POSITION;
+    const fixedLeverage = PaperTradingEngine.FIXED_LEVERAGE;
+    const maxMarginPerPosition = PaperTradingEngine.MAX_PER_POSITION;
 
     let notional = inputType === "NOTIONAL" ? amountUSDT : amountUSDT * fixedLeverage;
     let marginRequired = notional / fixedLeverage;
@@ -915,20 +920,19 @@ class PaperTradingEngine {
 
     const fee = notional * this.settings.feeRate;
 
-    if (marginRequired + fee > this.manualCash) {
-      return { ok: false, error: `Insufficient manual capital: need $${(marginRequired + fee).toFixed(2)}, have $${this.manualCash.toFixed(2)}` };
+    if (marginRequired + fee > this.cash) {
+      return { ok: false, error: `Insufficient capital: need $${(marginRequired + fee).toFixed(2)}, have $${this.cash.toFixed(2)}` };
     }
 
-    const manualPositionCount = Array.from(this.positions.values()).filter(p => p.source === "MANUAL").length;
-    if (manualPositionCount >= 5) {
-      return { ok: false, error: `Max manual positions reached (5)` };
+    if (this.positions.size >= PaperTradingEngine.MAX_POSITIONS) {
+      return { ok: false, error: `Max positions reached (${PaperTradingEngine.MAX_POSITIONS})` };
     }
 
     if (this.positions.has(symbol)) {
       return { ok: false, error: `Position already exists for ${symbol}. Use add to increase position.` };
     }
 
-    this.manualCash -= marginRequired + fee;
+    this.cash -= marginRequired + fee;
 
     const qty = notional / markPrice;
     const stopLossPrice = slPct ? markPrice * (1 - slPct / 100) : 0;
@@ -1011,12 +1015,12 @@ class PaperTradingEngine {
       return { ok: false, error: `No position exists for ${symbol}` };
     }
 
-    if (position.source !== "MANUAL") {
+    if (position.source === "AUTO") {
       return { ok: false, error: `Cannot manually add to auto position ${symbol}` };
     }
 
-    const fixedLeverage = PaperTradingEngine.MANUAL_LEVERAGE;
-    const maxMarginPerPosition = PaperTradingEngine.MANUAL_MAX_PER_POSITION;
+    const fixedLeverage = PaperTradingEngine.FIXED_LEVERAGE;
+    const maxMarginPerPosition = PaperTradingEngine.MAX_PER_POSITION;
     
     const currentMargin = position.notional / position.leverage;
     const remainingMargin = maxMarginPerPosition - currentMargin;
@@ -1035,11 +1039,11 @@ class PaperTradingEngine {
 
     const fee = notional * this.settings.feeRate;
 
-    if (marginRequired + fee > this.manualCash) {
-      return { ok: false, error: `Insufficient manual capital: need $${(marginRequired + fee).toFixed(2)}, have $${this.manualCash.toFixed(2)}` };
+    if (marginRequired + fee > this.cash) {
+      return { ok: false, error: `Insufficient capital: need $${(marginRequired + fee).toFixed(2)}, have $${this.cash.toFixed(2)}` };
     }
 
-    this.manualCash -= marginRequired + fee;
+    this.cash -= marginRequired + fee;
 
     const addQty = notional / markPrice;
     const totalQty = position.qty + addQty;
@@ -1109,8 +1113,8 @@ class PaperTradingEngine {
     const proportionSold = closeQty / position.qty;
     const marginReleased = (position.notional / position.leverage) * proportionSold;
 
-    this.manualCash += marginReleased + netPnl;
-    this.manualRealizedPnl += netPnl;
+    this.cash += marginReleased + netPnl;
+    this.realizedPnl += netPnl;
     position.qtyRemaining -= closeQty;
 
     const isFullClose = closePct >= 1 || position.qtyRemaining <= this.settings.exitPlan.minQty;

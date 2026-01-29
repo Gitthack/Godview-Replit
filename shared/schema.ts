@@ -194,6 +194,7 @@ export interface PaperAccountState {
     maxPerPosition: number;
     leverage: number;
     positionsCount: number;
+    maxPositions: number;
   };
 }
 
