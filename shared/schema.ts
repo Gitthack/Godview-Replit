@@ -185,6 +185,16 @@ export interface PaperAccountState {
   trades: Trade[];
   isPaused: boolean;
   activeWatches: WatchState[];
+  manualCapital: {
+    initialCapital: number;
+    cash: number;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    equity: number;
+    maxPerPosition: number;
+    leverage: number;
+    positionsCount: number;
+  };
 }
 
 export interface ExitPlanSettings {
@@ -253,6 +263,7 @@ export const paperTrades = pgTable("paper_trades", {
   fee: real("fee").notNull(),
   pnl: real("pnl"),
   reason: text("reason").notNull(),
+  source: text("source").notNull().default("AUTO"),
 });
 
 export const paperPositions = pgTable("paper_positions", {
@@ -275,6 +286,9 @@ export const paperPositions = pgTable("paper_positions", {
   exitPlan: jsonb("exit_plan").notNull(),
   entryMode: text("entry_mode").notNull().default("PRE_PUMP_CONFIRM"),
   currentRegime: text("current_regime").notNull().default("PRE_PUMP"),
+  source: text("source").notNull().default("AUTO"),
+  slPct: real("sl_pct"),
+  tpPct: real("tp_pct"),
 });
 
 export const paperAccountState = pgTable("paper_account_state", {
@@ -285,6 +299,8 @@ export const paperAccountState = pgTable("paper_account_state", {
   totalClosedTrades: integer("total_closed_trades").notNull(),
   isPaused: boolean("is_paused").notNull(),
   tradeCounter: integer("trade_counter").notNull(),
+  manualCash: real("manual_cash").notNull().default(1000),
+  manualRealizedPnl: real("manual_realized_pnl").notNull().default(0),
 });
 
 export const insertPaperTradeSchema = createInsertSchema(paperTrades).omit({ id: true });

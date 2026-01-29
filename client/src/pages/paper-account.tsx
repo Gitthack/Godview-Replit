@@ -190,34 +190,59 @@ function PositionCard({ position }: { position: Position }) {
 function TradeRow({ trade }: { trade: Trade }) {
   const actionColors: Record<string, string> = {
     OPEN: "bg-blue-500/20 text-blue-400",
+    OPEN_MANUAL: "bg-yellow-500/20 text-yellow-400",
+    ADD_MANUAL: "bg-purple-500/20 text-purple-400",
     CLOSE: "bg-red-500/20 text-red-400",
-    CLOSE_PARTIAL: "bg-yellow-500/20 text-yellow-400",
+    CLOSE_PARTIAL: "bg-orange-500/20 text-orange-400",
+    CLOSE_MANUAL_ALL: "bg-red-500/20 text-red-400",
+    CLOSE_MANUAL_PARTIAL: "bg-orange-500/20 text-orange-400",
   };
 
+  const getActionLabel = (action: string) => {
+    const labels: Record<string, string> = {
+      OPEN: "OPEN",
+      OPEN_MANUAL: "MANUAL",
+      ADD_MANUAL: "ADD",
+      CLOSE: "CLOSE",
+      CLOSE_PARTIAL: "PARTIAL",
+      CLOSE_MANUAL_ALL: "M.CLOSE",
+      CLOSE_MANUAL_PARTIAL: "M.PARTIAL",
+    };
+    return labels[action] || action;
+  };
+
+  const pnlValue = trade.pnl ?? 0;
+  const hasPnl = trade.pnl !== null && trade.pnl !== undefined;
+  const isProfit = pnlValue >= 0;
+
   return (
-    <div className="p-3 border-b border-border last:border-0 space-y-1" data-testid={`row-trade-${trade.id}`}>
+    <div className="p-3 border-b border-border last:border-0 space-y-2" data-testid={`row-trade-${trade.id}`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Badge className={`${actionColors[trade.action] || actionColors.CLOSE} border-0 text-[10px]`}>
-            {trade.action === "CLOSE_PARTIAL" ? "PARTIAL" : trade.action}
+            {getActionLabel(trade.action)}
           </Badge>
           <span className="font-medium text-sm">{trade.symbol}</span>
+          {trade.source === "MANUAL" && (
+            <Badge className="bg-yellow-500/10 text-yellow-500 border-0 text-[9px]">Manual</Badge>
+          )}
+        </div>
+        {hasPnl && (
+          <div className={`px-2 py-1 rounded-md font-mono font-bold text-sm ${isProfit ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
+            {isProfit ? "+" : ""}${pnlValue.toFixed(2)}
+          </div>
+        )}
+      </div>
+      <div className="flex items-center justify-between text-xs">
+        <div className="flex gap-3 flex-wrap">
+          <span className="text-muted-foreground">Price: <span className="font-mono text-foreground">${trade.price.toFixed(4)}</span></span>
+          <span className="text-muted-foreground">Qty: <span className="font-mono text-foreground">{trade.qty.toFixed(4)}</span></span>
+          <span className="text-muted-foreground">Value: <span className="font-mono text-foreground">${trade.notional.toFixed(2)}</span></span>
+          <span className="text-muted-foreground">Fee: <span className="font-mono text-foreground">-${trade.fee.toFixed(4)}</span></span>
         </div>
         <div className="text-xs text-muted-foreground">
           {new Date(trade.timestamp).toLocaleString()}
         </div>
-      </div>
-      <div className="flex items-center justify-between text-xs">
-        <div className="flex gap-3">
-          <span className="text-muted-foreground">Price: <span className="font-mono text-foreground">${trade.price.toFixed(4)}</span></span>
-          <span className="text-muted-foreground">Qty: <span className="font-mono text-foreground">{trade.qty.toFixed(4)}</span></span>
-          <span className="text-muted-foreground">Fee: <span className="font-mono text-foreground">-${trade.fee.toFixed(4)}</span></span>
-        </div>
-        {trade.pnl !== null && (
-          <span className={`font-mono font-medium ${trade.pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-            {trade.pnl >= 0 ? "+" : ""}${trade.pnl.toFixed(2)}
-          </span>
-        )}
       </div>
       <div className="text-[10px] text-muted-foreground truncate" title={trade.reason}>
         {trade.reason}

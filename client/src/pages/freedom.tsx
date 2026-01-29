@@ -16,9 +16,8 @@ import type { TopMover, PaperAccountState, Position } from "@shared/schema";
 export default function Freedom() {
   const { toast } = useToast();
   const [selectedSymbol, setSelectedSymbol] = useState("");
-  const [leverage, setLeverage] = useState("10");
-  const [inputType, setInputType] = useState<"NOTIONAL" | "MARGIN">("NOTIONAL");
-  const [amountUSDT, setAmountUSDT] = useState("100");
+  const [inputType, setInputType] = useState<"NOTIONAL" | "MARGIN">("MARGIN");
+  const [amountUSDT, setAmountUSDT] = useState("500");
   const [slPct, setSlPct] = useState("");
   const [tpPct, setTpPct] = useState("");
 
@@ -32,11 +31,13 @@ export default function Freedom() {
     refetchInterval: 3000,
   });
 
+  const FIXED_LEVERAGE = 20;
+
   const openMutation = useMutation({
     mutationFn: async () => {
       return apiRequest("POST", "/api/paper/manual/open", {
         symbol: selectedSymbol,
-        leverage: parseFloat(leverage),
+        leverage: FIXED_LEVERAGE,
         inputType,
         amountUSDT: parseFloat(amountUSDT),
         slPct: slPct ? parseFloat(slPct) : undefined,
@@ -91,14 +92,12 @@ export default function Freedom() {
 
   const calcNotional = () => {
     const amount = parseFloat(amountUSDT) || 0;
-    const lev = parseFloat(leverage) || 1;
-    return inputType === "NOTIONAL" ? amount : amount * lev;
+    return inputType === "NOTIONAL" ? amount : amount * FIXED_LEVERAGE;
   };
 
   const calcMargin = () => {
     const amount = parseFloat(amountUSDT) || 0;
-    const lev = parseFloat(leverage) || 1;
-    return inputType === "MARGIN" ? amount : amount / lev;
+    return inputType === "MARGIN" ? amount : amount / FIXED_LEVERAGE;
   };
 
   return (
@@ -129,17 +128,10 @@ export default function Freedom() {
                 </div>
 
                 <div>
-                  <Label htmlFor="leverage">Leverage</Label>
-                  <Select value={leverage} onValueChange={setLeverage}>
-                    <SelectTrigger id="leverage" data-testid="select-leverage">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {[1, 2, 3, 5, 10, 15, 20, 25, 50, 75, 100].map(l => (
-                        <SelectItem key={l} value={String(l)}>{l}x</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label>Leverage (Fixed)</Label>
+                  <div className="h-9 px-3 flex items-center rounded-md border border-border bg-muted text-muted-foreground font-mono">
+                    {FIXED_LEVERAGE}x
+                  </div>
                 </div>
 
                 <div>
@@ -207,8 +199,12 @@ export default function Freedom() {
                     <span className="font-mono">${calcMargin().toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-muted-foreground">Max per position:</span>
+                    <span className="font-mono">${account?.manualCapital?.maxPerPosition || 500}</span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-muted-foreground">Cash Available:</span>
-                    <span className="font-mono">${(account?.cash || 0).toFixed(2)}</span>
+                    <span className="font-mono">${(account?.manualCapital?.cash || 0).toFixed(2)}</span>
                   </div>
                 </div>
 
@@ -230,34 +226,46 @@ export default function Freedom() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
-              <span>Account</span>
+              <span>Manual Capital</span>
               <Badge variant="outline" className="font-mono">
-                ${(account?.equity || 0).toFixed(2)}
+                ${(account?.manualCapital?.equity || 0).toFixed(2)}
               </Badge>
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Cash</span>
-              <span className="font-mono">${(account?.cash || 0).toFixed(2)}</span>
+              <span className="text-muted-foreground">Initial Capital</span>
+              <span className="font-mono">${account?.manualCapital?.initialCapital || 1000}</span>
+            </div>
+            <div className="flex justify-between text-sm">
+              <span className="text-muted-foreground">Cash Available</span>
+              <span className="font-mono">${(account?.manualCapital?.cash || 0).toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Unrealized P&L</span>
-              <span className={`font-mono ${(account?.unrealizedPnl || 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                ${(account?.unrealizedPnl || 0).toFixed(2)}
+              <span className={`font-mono ${(account?.manualCapital?.unrealizedPnl || 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                ${(account?.manualCapital?.unrealizedPnl || 0).toFixed(2)}
               </span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Realized P&L</span>
-              <span className={`font-mono ${(account?.realizedPnl || 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                ${(account?.realizedPnl || 0).toFixed(2)}
+              <span className={`font-mono ${(account?.manualCapital?.realizedPnl || 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                ${(account?.manualCapital?.realizedPnl || 0).toFixed(2)}
               </span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Open Positions</span>
-              <span className="font-mono">{positions.length}</span>
+              <span className="text-muted-foreground">Manual Positions</span>
+              <span className="font-mono">{account?.manualCapital?.positionsCount || 0}</span>
             </div>
-            {positions.length > 0 && (
+            <div className="flex justify-between text-sm">
+              <span className="text-muted-foreground">Leverage</span>
+              <span className="font-mono">{account?.manualCapital?.leverage || 20}x</span>
+            </div>
+            <div className="flex justify-between text-sm">
+              <span className="text-muted-foreground">Max per Position</span>
+              <span className="font-mono">${account?.manualCapital?.maxPerPosition || 500}</span>
+            </div>
+            {manualPositions.length > 0 && (
               <Button
                 variant="destructive"
                 size="sm"
@@ -267,7 +275,7 @@ export default function Freedom() {
                 data-testid="button-close-all"
               >
                 <X className="w-4 h-4 mr-2" />
-                Close All Positions
+                Close All Manual Positions
               </Button>
             )}
           </CardContent>
