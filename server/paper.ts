@@ -68,7 +68,7 @@ class PaperTradingEngine {
 
   private static readonly INITIAL_CAPITAL = 1000;
   private static readonly MAX_PER_POSITION = 500;
-  private static readonly FIXED_LEVERAGE = 20;
+  private static readonly FIXED_LEVERAGE = 5;
   private static readonly MAX_POSITIONS = 5;
 
   constructor() {
