@@ -628,11 +628,13 @@ export default function PaperAccount() {
           </CardHeader>
           <CardContent>
             {state?.positions && state.positions.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {state.positions.map((position) => (
-                  <PositionCard key={position.id} position={position} />
-                ))}
-              </div>
+              <ScrollArea className="max-h-[400px]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pr-4">
+                  {state.positions.map((position) => (
+                    <PositionCard key={position.id} position={position} />
+                  ))}
+                </div>
+              </ScrollArea>
             ) : (
               <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
                 <Activity className="w-8 h-8 mb-2" />
