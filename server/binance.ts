@@ -27,6 +27,26 @@ interface PremiumIndex {
   markPrice: string;
 }
 
+interface OrderBookResponse {
+  lastUpdateId: number;
+  bids: [string, string][]; // [price, quantity][]
+  asks: [string, string][]; // [price, quantity][]
+}
+
+export interface OrderBook {
+  symbol: string;
+  bids: { price: number; qty: number }[];
+  asks: { price: number; qty: number }[];
+  timestamp: number;
+}
+
+export interface SlippageResult {
+  executionPrice: number;
+  slippagePct: number;
+  filledQty: number;
+  partialFill: boolean;
+}
+
 export interface RawKline {
   openTime: number;
   open: number;
@@ -41,6 +61,7 @@ const exchangeInfoCache = new TTLCache<ExchangeInfo>(config.cacheTTLExchangeInfo
 const topMoversCache = new TTLCache<Ticker24h[]>(config.cacheTTLTopMs);
 const klineCache = new TTLCache<RawKline[]>(config.cacheTTLKlineMs);
 const markPriceCache = new TTLCache<Map<string, string>>(config.cacheTTLMarkPriceMs);
+const orderBookCache = new TTLCache<OrderBook>(5000); // 5 second cache for order book
 
 const klineQueue = new RateLimitQueue(config.klineFetchRateLimitPerSecond);
 
@@ -330,5 +351,148 @@ export function stopTopMoversRefresh(): void {
   if (refreshInterval) {
     clearInterval(refreshInterval);
     refreshInterval = null;
+  }
+}
+
+export async function getOrderBook(symbol: string, limit = 20): Promise<OrderBook> {
+  const cacheKey = `${symbol}-${limit}`;
+  const cached = orderBookCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (useFallbackData) {
+    return generateMockOrderBook(symbol);
+  }
+
+  try {
+    const url = `${config.binance.baseUrl}/fapi/v1/depth?symbol=${symbol}&limit=${limit}`;
+    const response = await fetchWithRetry<OrderBookResponse>(url);
+
+    const orderBook: OrderBook = {
+      symbol,
+      bids: response.bids.map(([price, qty]) => ({
+        price: parseFloat(price),
+        qty: parseFloat(qty),
+      })),
+      asks: response.asks.map(([price, qty]) => ({
+        price: parseFloat(price),
+        qty: parseFloat(qty),
+      })),
+      timestamp: Date.now(),
+    };
+
+    orderBookCache.set(cacheKey, orderBook);
+    return orderBook;
+  } catch (err) {
+    console.error(`Failed to fetch order book for ${symbol}:`, err);
+    return generateMockOrderBook(symbol);
+  }
+}
+
+function generateMockOrderBook(symbol: string): OrderBook {
+  const basePrices: Record<string, number> = {
+    BTCUSDT: 67000, ETHUSDT: 3500, BNBUSDT: 580, SOLUSDT: 145,
+  };
+  const basePrice = basePrices[symbol] || 1;
+  const spread = basePrice * 0.0001;
+
+  const bids: { price: number; qty: number }[] = [];
+  const asks: { price: number; qty: number }[] = [];
+
+  for (let i = 0; i < 20; i++) {
+    bids.push({
+      price: basePrice - spread * (i + 1),
+      qty: 1000 + Math.random() * 5000,
+    });
+    asks.push({
+      price: basePrice + spread * (i + 1),
+      qty: 1000 + Math.random() * 5000,
+    });
+  }
+
+  return { symbol, bids, asks, timestamp: Date.now() };
+}
+
+export function calculateSlippage(
+  orderBook: OrderBook,
+  side: "BUY" | "SELL",
+  notionalUsd: number,
+  markPrice: number
+): SlippageResult {
+  const levels = side === "BUY" ? orderBook.asks : orderBook.bids;
+
+  if (levels.length === 0) {
+    return {
+      executionPrice: markPrice,
+      slippagePct: 0,
+      filledQty: notionalUsd / markPrice,
+      partialFill: false,
+    };
+  }
+
+  let remainingNotional = notionalUsd;
+  let totalQty = 0;
+  let totalCost = 0;
+
+  for (const level of levels) {
+    const levelNotional = level.price * level.qty;
+
+    if (remainingNotional <= levelNotional) {
+      const qtyAtLevel = remainingNotional / level.price;
+      totalQty += qtyAtLevel;
+      totalCost += remainingNotional;
+      remainingNotional = 0;
+      break;
+    } else {
+      totalQty += level.qty;
+      totalCost += levelNotional;
+      remainingNotional -= levelNotional;
+    }
+  }
+
+  const partialFill = remainingNotional > 0;
+
+  if (partialFill && remainingNotional > 0) {
+    const lastPrice = levels[levels.length - 1]?.price || markPrice;
+    const extraSlip = side === "BUY" ? 1.005 : 0.995;
+    const worstPrice = lastPrice * extraSlip;
+    const remainingQty = remainingNotional / worstPrice;
+    totalQty += remainingQty;
+    totalCost += remainingNotional;
+  }
+
+  const executionPrice = totalQty > 0 ? totalCost / totalQty : markPrice;
+  const slippagePct = ((executionPrice - markPrice) / markPrice) * 100;
+
+  return {
+    executionPrice,
+    slippagePct: side === "BUY" ? Math.abs(slippagePct) : -slippagePct,
+    filledQty: totalQty,
+    partialFill,
+  };
+}
+
+export async function getExecutionPrice(
+  symbol: string,
+  side: "BUY" | "SELL",
+  notionalUsd: number,
+  markPrice: number
+): Promise<{ price: number; slippagePct: number }> {
+  try {
+    const orderBook = await getOrderBook(symbol, 50);
+    const result = calculateSlippage(orderBook, side, notionalUsd, markPrice);
+    
+    console.log(
+      `[SLIPPAGE] ${symbol} ${side} $${notionalUsd.toFixed(0)}: ` +
+      `mark=$${markPrice.toFixed(6)} exec=$${result.executionPrice.toFixed(6)} ` +
+      `slip=${result.slippagePct.toFixed(3)}%${result.partialFill ? " (partial)" : ""}`
+    );
+
+    return {
+      price: result.executionPrice,
+      slippagePct: result.slippagePct,
+    };
+  } catch (err) {
+    console.error(`[SLIPPAGE] Error for ${symbol}:`, err);
+    return { price: markPrice, slippagePct: 0 };
   }
 }
