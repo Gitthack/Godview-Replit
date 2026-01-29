@@ -361,13 +361,13 @@ export default function PaperReady() {
         </CardHeader>
         <CardContent>
           {state?.positions && state.positions.length > 0 ? (
-            <ScrollArea className="max-h-[300px]">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pr-4">
-                {state.positions.map((position) => (
-                  <PositionCard key={position.id} position={position} />
+            <div className="h-[300px] overflow-y-auto pr-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {state.positions.map((position, index) => (
+                  <PositionCard key={`pos-${position.id}-${index}`} position={position} />
                 ))}
               </div>
-            </ScrollArea>
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
               <Activity className="w-8 h-8 mb-2" />
@@ -385,11 +385,11 @@ export default function PaperReady() {
         </CardHeader>
         <CardContent className="p-0">
           {state?.trades && state.trades.length > 0 ? (
-            <ScrollArea className="max-h-[400px]">
-              {state.trades.map((trade) => (
-                <TradeRow key={trade.id} trade={trade} />
+            <div className="h-[400px] overflow-y-auto">
+              {state.trades.map((trade, index) => (
+                <TradeRow key={`trade-${trade.id}-${index}`} trade={trade} />
               ))}
-            </ScrollArea>
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
               <Activity className="w-8 h-8 mb-2" />
