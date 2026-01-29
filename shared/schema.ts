@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { pgTable, text, real, integer, boolean, jsonb, serial } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
 
 export type SignalColor = "GRAY" | "GREEN" | "YELLOW" | "RED";
 
@@ -168,3 +170,58 @@ export const paperSettingsSchema = z.object({
 });
 
 export type InsertPaperSettings = z.infer<typeof paperSettingsSchema>;
+
+export const paperTrades = pgTable("paper_trades", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  timestamp: integer("timestamp").notNull(),
+  symbol: text("symbol").notNull(),
+  action: text("action").notNull(),
+  price: real("price").notNull(),
+  qty: real("qty").notNull(),
+  notional: real("notional").notNull(),
+  fee: real("fee").notNull(),
+  pnl: real("pnl"),
+  reason: text("reason").notNull(),
+});
+
+export const paperPositions = pgTable("paper_positions", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  symbol: text("symbol").notNull().unique(),
+  side: text("side").notNull(),
+  entryPrice: real("entry_price").notNull(),
+  markPrice: real("mark_price").notNull(),
+  qty: real("qty").notNull(),
+  qtyRemaining: real("qty_remaining").notNull(),
+  notional: real("notional").notNull(),
+  leverage: integer("leverage").notNull(),
+  unrealizedPnl: real("unrealized_pnl").notNull(),
+  unrealizedPnlPercent: real("unrealized_pnl_percent").notNull(),
+  stopLossPrice: real("stop_loss_price").notNull(),
+  takeProfitPrice: real("take_profit_price").notNull(),
+  openedAt: integer("opened_at").notNull(),
+  signalReason: text("signal_reason").notNull(),
+  exitPlan: jsonb("exit_plan").notNull(),
+});
+
+export const paperAccountState = pgTable("paper_account_state", {
+  id: serial("id").primaryKey(),
+  cash: real("cash").notNull(),
+  realizedPnl: real("realized_pnl").notNull(),
+  winningTrades: integer("winning_trades").notNull(),
+  totalClosedTrades: integer("total_closed_trades").notNull(),
+  isPaused: boolean("is_paused").notNull(),
+  tradeCounter: integer("trade_counter").notNull(),
+});
+
+export const insertPaperTradeSchema = createInsertSchema(paperTrades).omit({ id: true });
+export const insertPaperPositionSchema = createInsertSchema(paperPositions).omit({ id: true });
+export const insertPaperAccountStateSchema = createInsertSchema(paperAccountState).omit({ id: true });
+
+export type InsertPaperTrade = z.infer<typeof insertPaperTradeSchema>;
+export type InsertPaperPosition = z.infer<typeof insertPaperPositionSchema>;
+export type InsertPaperAccountState = z.infer<typeof insertPaperAccountStateSchema>;
+export type SelectPaperTrade = typeof paperTrades.$inferSelect;
+export type SelectPaperPosition = typeof paperPositions.$inferSelect;
+export type SelectPaperAccountState = typeof paperAccountState.$inferSelect;
