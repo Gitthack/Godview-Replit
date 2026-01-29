@@ -93,6 +93,8 @@ export interface ExitPlanState {
   recentCloses: number[];
 }
 
+export type TradeSource = "AUTO" | "MANUAL";
+
 export interface Position {
   id: string;
   symbol: string;
@@ -112,19 +114,62 @@ export interface Position {
   exitPlan: ExitPlanState;
   entryMode: EntryMode;
   currentRegime: Regime;
+  source: TradeSource;
+  slPct?: number;
+  tpPct?: number;
 }
+
+export type TradeAction = 
+  | "OPEN" | "CLOSE" | "CLOSE_PARTIAL"
+  | "OPEN_MANUAL" | "ADD_MANUAL" | "CLOSE_MANUAL_PARTIAL" | "CLOSE_MANUAL_ALL";
 
 export interface Trade {
   id: string;
   timestamp: number;
   symbol: string;
-  action: "OPEN" | "CLOSE" | "CLOSE_PARTIAL";
+  action: TradeAction;
   price: number;
   qty: number;
   notional: number;
   fee: number;
   pnl: number | null;
   reason: string;
+  source?: TradeSource;
+}
+
+export interface WeeklySummary {
+  weekStart: string;
+  weekEnd: string;
+  startEquity: number;
+  endEquity: number;
+  weekReturnPct: number;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  fees: number;
+  tradesCount: number;
+  winRate: number;
+  avgWin: number;
+  avgLoss: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+  topWinners: { symbol: string; pnl: number }[];
+  topLosers: { symbol: string; pnl: number }[];
+  equityCurve: { t: number; equity: number }[];
+  trades: Trade[];
+}
+
+export interface ManualOrderRequest {
+  symbol: string;
+  leverage: number;
+  inputType: "NOTIONAL" | "MARGIN";
+  amountUSDT: number;
+  slPct?: number;
+  tpPct?: number;
+}
+
+export interface ManualCloseRequest {
+  symbol: string;
+  closePct: number;
 }
 
 export interface PaperAccountState {

@@ -113,6 +113,7 @@ class PaperTradingEngine {
           exitPlan: dbPos.exitPlan as ExitPlanState,
           entryMode: (dbPos.entryMode || "PRE_PUMP_CONFIRM") as EntryMode,
           currentRegime: (dbPos.currentRegime || "PRE_PUMP") as Regime,
+          source: "AUTO" as const,
         };
         this.positions.set(position.symbol, position);
       }
@@ -670,6 +671,7 @@ class PaperTradingEngine {
       exitPlan: exitPlanState,
       entryMode,
       currentRegime: regime,
+      source: "AUTO" as const,
     };
 
     this.positions.set(symbol, position);
@@ -855,6 +857,343 @@ class PaperTradingEngine {
 
   hasPosition(symbol: string): boolean {
     return this.positions.has(symbol);
+  }
+
+  async manualOpen(
+    symbol: string,
+    leverage: number,
+    inputType: "NOTIONAL" | "MARGIN",
+    amountUSDT: number,
+    markPrice: number,
+    slPct?: number,
+    tpPct?: number
+  ): Promise<{ ok: boolean; error?: string; position?: Position; trade?: Trade }> {
+    const notional = inputType === "NOTIONAL" ? amountUSDT : amountUSDT * leverage;
+    const marginRequired = notional / leverage;
+    const fee = notional * this.settings.feeRate;
+
+    if (marginRequired + fee > this.cash) {
+      return { ok: false, error: `Insufficient cash: need $${(marginRequired + fee).toFixed(2)}, have $${this.cash.toFixed(2)}` };
+    }
+
+    if (this.positions.size >= this.settings.maxOpenPositions) {
+      return { ok: false, error: `Max open positions reached (${this.settings.maxOpenPositions})` };
+    }
+
+    if (this.positions.has(symbol)) {
+      return { ok: false, error: `Position already exists for ${symbol}. Use add to increase position.` };
+    }
+
+    this.cash -= marginRequired + fee;
+
+    const qty = notional / markPrice;
+    const stopLossPrice = slPct ? markPrice * (1 - slPct / 100) : 0;
+    const takeProfitPrice = tpPct ? markPrice * (1 + tpPct / 100) : 0;
+
+    const exitPlanState: ExitPlanState = {
+      tp1Done: false,
+      tp2Done: false,
+      stallDone: false,
+      runnerMode: false,
+      peakHigh: markPrice,
+      peakZonePrice: null,
+      peakZoneTime: null,
+      retestTime: null,
+      stallCount: 0,
+      lastActionCandleTime: 0,
+      lastKlineUpdateMs: Date.now(),
+      ema10: markPrice,
+      ema20: markPrice,
+      recentCloses: [markPrice],
+    };
+
+    const position: Position = {
+      id: `pos-${++this.tradeCounter}`,
+      symbol,
+      side: "LONG",
+      entryPrice: markPrice,
+      markPrice,
+      qty,
+      qtyRemaining: qty,
+      notional,
+      leverage,
+      unrealizedPnl: 0,
+      unrealizedPnlPercent: 0,
+      stopLossPrice,
+      takeProfitPrice,
+      openedAt: Date.now(),
+      signalReason: "Manual order",
+      exitPlan: exitPlanState,
+      entryMode: "NONE",
+      currentRegime: "PRE_PUMP",
+      source: "MANUAL",
+      slPct,
+      tpPct,
+    };
+
+    this.positions.set(symbol, position);
+
+    const trade: Trade = {
+      id: `trade-${this.tradeCounter}`,
+      timestamp: Date.now(),
+      symbol,
+      action: "OPEN_MANUAL",
+      price: markPrice,
+      qty,
+      notional,
+      fee,
+      pnl: null,
+      reason: `Manual open | Lev: ${leverage}x | Notional: $${notional.toFixed(2)} | Margin: $${marginRequired.toFixed(2)}${slPct ? ` | SL: ${slPct}%` : ""}${tpPct ? ` | TP: ${tpPct}%` : ""}`,
+      source: "MANUAL",
+    };
+
+    this.trades.push(trade);
+    await this.savePosition(position);
+    await this.saveTrade(trade);
+    this.scheduleSave();
+
+    console.log(`[PAPER] Manual open ${symbol}: qty=${qty.toFixed(6)}, price=${markPrice.toFixed(6)}, leverage=${leverage}x`);
+    return { ok: true, position, trade };
+  }
+
+  async manualAdd(
+    symbol: string,
+    inputType: "NOTIONAL" | "MARGIN",
+    amountUSDT: number,
+    markPrice: number
+  ): Promise<{ ok: boolean; error?: string; position?: Position; trade?: Trade }> {
+    const position = this.positions.get(symbol);
+    if (!position) {
+      return { ok: false, error: `No position exists for ${symbol}` };
+    }
+
+    const notional = inputType === "NOTIONAL" ? amountUSDT : amountUSDT * position.leverage;
+    const marginRequired = notional / position.leverage;
+    const fee = notional * this.settings.feeRate;
+
+    if (marginRequired + fee > this.cash) {
+      return { ok: false, error: `Insufficient cash: need $${(marginRequired + fee).toFixed(2)}, have $${this.cash.toFixed(2)}` };
+    }
+
+    this.cash -= marginRequired + fee;
+
+    const addQty = notional / markPrice;
+    const totalQty = position.qty + addQty;
+    const newAvgEntry = (position.entryPrice * position.qty + markPrice * addQty) / totalQty;
+
+    position.entryPrice = newAvgEntry;
+    position.qty = totalQty;
+    position.qtyRemaining += addQty;
+    position.notional += notional;
+    position.markPrice = markPrice;
+    position.unrealizedPnl = (markPrice - newAvgEntry) * position.qtyRemaining;
+    position.unrealizedPnlPercent = ((markPrice - newAvgEntry) / newAvgEntry) * 100;
+
+    if (position.slPct) {
+      position.stopLossPrice = newAvgEntry * (1 - position.slPct / 100);
+    }
+    if (position.tpPct) {
+      position.takeProfitPrice = newAvgEntry * (1 + position.tpPct / 100);
+    }
+
+    const trade: Trade = {
+      id: `trade-${++this.tradeCounter}`,
+      timestamp: Date.now(),
+      symbol,
+      action: "ADD_MANUAL",
+      price: markPrice,
+      qty: addQty,
+      notional,
+      fee,
+      pnl: null,
+      reason: `Manual add | New avg: $${newAvgEntry.toFixed(6)} | Total qty: ${totalQty.toFixed(6)}`,
+      source: "MANUAL",
+    };
+
+    this.trades.push(trade);
+    await this.savePosition(position);
+    await this.saveTrade(trade);
+    this.scheduleSave();
+
+    console.log(`[PAPER] Manual add ${symbol}: addQty=${addQty.toFixed(6)}, newAvgEntry=${newAvgEntry.toFixed(6)}`);
+    return { ok: true, position, trade };
+  }
+
+  async manualClose(
+    symbol: string,
+    closePct: number,
+    markPrice: number
+  ): Promise<{ ok: boolean; error?: string; position?: Position; trade?: Trade }> {
+    const position = this.positions.get(symbol);
+    if (!position) {
+      return { ok: false, error: `No position exists for ${symbol}` };
+    }
+
+    const closeQty = position.qtyRemaining * closePct;
+    if (closeQty <= 0) {
+      return { ok: false, error: "Nothing to close" };
+    }
+
+    const pnl = (markPrice - position.entryPrice) * closeQty;
+    const fee = closeQty * markPrice * this.settings.feeRate;
+    const netPnl = pnl - fee;
+
+    const proportionSold = closeQty / position.qty;
+    const marginReleased = (position.notional / position.leverage) * proportionSold;
+
+    this.cash += marginReleased + netPnl;
+    this.realizedPnl += netPnl;
+    position.qtyRemaining -= closeQty;
+
+    const isFullClose = closePct >= 1 || position.qtyRemaining <= this.settings.exitPlan.minQty;
+    const action = isFullClose ? "CLOSE_MANUAL_ALL" : "CLOSE_MANUAL_PARTIAL";
+
+    if (isFullClose) {
+      this.totalClosedTrades++;
+      const totalPnl = (markPrice - position.entryPrice) * position.qty;
+      if (totalPnl > 0) this.winningTrades++;
+    }
+
+    const trade: Trade = {
+      id: `trade-${++this.tradeCounter}`,
+      timestamp: Date.now(),
+      symbol,
+      action,
+      price: markPrice,
+      qty: closeQty,
+      notional: closeQty * markPrice,
+      fee,
+      pnl: netPnl,
+      reason: `Manual close ${(closePct * 100).toFixed(0)}% | PnL: $${netPnl.toFixed(2)}`,
+      source: "MANUAL",
+    };
+
+    this.trades.push(trade);
+    await this.saveTrade(trade);
+    this.scheduleSave();
+
+    if (isFullClose) {
+      this.positions.delete(symbol);
+      await this.deletePosition(symbol);
+      console.log(`[PAPER] Manual full close ${symbol}: qty=${closeQty.toFixed(6)}, pnl=${netPnl.toFixed(2)}`);
+      return { ok: true, trade };
+    } else {
+      await this.savePosition(position);
+      console.log(`[PAPER] Manual partial close ${symbol}: qty=${closeQty.toFixed(6)}, pnl=${netPnl.toFixed(2)}, remaining=${position.qtyRemaining.toFixed(6)}`);
+      return { ok: true, position, trade };
+    }
+  }
+
+  async manualCloseAll(markPrices: Map<string, number>): Promise<{ ok: boolean; closedCount: number; totalPnl: number }> {
+    let closedCount = 0;
+    let totalPnl = 0;
+
+    const symbols = Array.from(this.positions.keys());
+    for (const symbol of symbols) {
+      const markPrice = markPrices.get(symbol);
+      if (!markPrice) continue;
+
+      const result = await this.manualClose(symbol, 1.0, markPrice);
+      if (result.ok && result.trade?.pnl) {
+        closedCount++;
+        totalPnl += result.trade.pnl;
+      }
+    }
+
+    return { ok: true, closedCount, totalPnl };
+  }
+
+  getWeeklySummary(weekStart: Date, weekEnd: Date): import("@shared/schema").WeeklySummary {
+    const tradesThisWeek = this.trades.filter(t => {
+      return t.timestamp >= weekStart.getTime() && t.timestamp < weekEnd.getTime();
+    });
+
+    const closedTrades = tradesThisWeek.filter(t => 
+      t.action === "CLOSE" || t.action === "CLOSE_PARTIAL" || 
+      t.action === "CLOSE_MANUAL_ALL" || t.action === "CLOSE_MANUAL_PARTIAL"
+    );
+
+    const wins = closedTrades.filter(t => t.pnl && t.pnl > 0);
+    const losses = closedTrades.filter(t => t.pnl && t.pnl < 0);
+
+    const totalWin = wins.reduce((sum, t) => sum + (t.pnl || 0), 0);
+    const totalLoss = Math.abs(losses.reduce((sum, t) => sum + (t.pnl || 0), 0));
+    const fees = tradesThisWeek.reduce((sum, t) => sum + t.fee, 0);
+    const realizedPnl = closedTrades.reduce((sum, t) => sum + (t.pnl || 0), 0);
+
+    const symbolPnl = new Map<string, number>();
+    for (const t of closedTrades) {
+      if (t.pnl) {
+        symbolPnl.set(t.symbol, (symbolPnl.get(t.symbol) || 0) + t.pnl);
+      }
+    }
+
+    const sortedSymbols = Array.from(symbolPnl.entries()).sort((a, b) => b[1] - a[1]);
+    const topWinners = sortedSymbols.filter(s => s[1] > 0).slice(0, 3).map(([symbol, pnl]) => ({ symbol, pnl }));
+    const topLosers = sortedSymbols.filter(s => s[1] < 0).slice(-3).reverse().map(([symbol, pnl]) => ({ symbol, pnl }));
+
+    const equityCurve: { t: number; equity: number }[] = [];
+    let runningEquity = this.settings.initialEquityUSDT;
+    for (const t of tradesThisWeek) {
+      if (t.pnl !== null) {
+        runningEquity += t.pnl;
+      }
+      runningEquity -= t.fee;
+      equityCurve.push({ t: t.timestamp, equity: runningEquity });
+    }
+
+    let unrealizedPnl = 0;
+    const positionList = Array.from(this.positions.values());
+    for (const pos of positionList) {
+      unrealizedPnl += pos.unrealizedPnl;
+    }
+
+    const currentEquity = this.cash + unrealizedPnl;
+    const startEquity = this.settings.initialEquityUSDT;
+    const weekReturnPct = ((currentEquity - startEquity) / startEquity) * 100;
+
+    return {
+      weekStart: weekStart.toISOString().split("T")[0],
+      weekEnd: weekEnd.toISOString().split("T")[0],
+      startEquity,
+      endEquity: currentEquity,
+      weekReturnPct,
+      realizedPnl,
+      unrealizedPnl,
+      fees,
+      tradesCount: tradesThisWeek.length,
+      winRate: closedTrades.length > 0 ? wins.length / closedTrades.length : 0,
+      avgWin: wins.length > 0 ? totalWin / wins.length : 0,
+      avgLoss: losses.length > 0 ? totalLoss / losses.length : 0,
+      profitFactor: totalLoss > 0 ? totalWin / totalLoss : totalWin > 0 ? Infinity : 0,
+      maxDrawdownPct: 0,
+      topWinners,
+      topLosers,
+      equityCurve,
+      trades: tradesThisWeek,
+    };
+  }
+
+  getAvailableWeeks(weeksBack: number): { weekStart: string; weekEnd: string }[] {
+    const weeks: { weekStart: string; weekEnd: string }[] = [];
+    const now = new Date();
+    
+    for (let i = 0; i < weeksBack; i++) {
+      const weekEnd = new Date(now);
+      weekEnd.setDate(now.getDate() - now.getDay() - i * 7);
+      weekEnd.setHours(23, 59, 59, 999);
+      
+      const weekStart = new Date(weekEnd);
+      weekStart.setDate(weekEnd.getDate() - 6);
+      weekStart.setHours(0, 0, 0, 0);
+      
+      weeks.push({
+        weekStart: weekStart.toISOString().split("T")[0],
+        weekEnd: weekEnd.toISOString().split("T")[0],
+      });
+    }
+    
+    return weeks;
   }
 }
 

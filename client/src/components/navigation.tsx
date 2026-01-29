@@ -1,13 +1,13 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { TrendingUp, Wallet, Activity } from "lucide-react";
+import { TrendingUp, Wallet, Activity, Zap, Calendar } from "lucide-react";
 
 export function Navigation() {
   const [location] = useLocation();
 
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="max-w-6xl mx-auto px-4 md:px-6">
+      <div className="max-w-7xl mx-auto px-4 md:px-6">
         <div className="flex items-center justify-between h-14">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded-md bg-primary/10">
@@ -37,6 +37,28 @@ export function Navigation() {
               >
                 <Wallet className="w-4 h-4" />
                 <span className="hidden sm:inline">Paper Account</span>
+              </Button>
+            </Link>
+            <Link href="/freedom">
+              <Button
+                variant={location === "/freedom" ? "secondary" : "ghost"}
+                size="sm"
+                className="gap-2"
+                data-testid="nav-freedom"
+              >
+                <Zap className="w-4 h-4" />
+                <span className="hidden sm:inline">Freedom</span>
+              </Button>
+            </Link>
+            <Link href="/weekly">
+              <Button
+                variant={location === "/weekly" ? "secondary" : "ghost"}
+                size="sm"
+                className="gap-2"
+                data-testid="nav-weekly"
+              >
+                <Calendar className="w-4 h-4" />
+                <span className="hidden sm:inline">Weekly</span>
               </Button>
             </Link>
           </nav>

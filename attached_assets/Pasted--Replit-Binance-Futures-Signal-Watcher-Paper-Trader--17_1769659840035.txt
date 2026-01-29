@@ -1,0 +1,161 @@
+你是资深量化+全栈工程师。请在现有 Replit 项目 “Binance Futures Signal Watcher + Paper Trader” 基础上，新增两个页面与对应后端能力，并保证整套项目可运行。
+
+新增页面 1：Paper Trading Freedom
+- 路径：/freedom.html
+- 目标：允许我在模拟账户里“自由下单”（不依赖自动策略信号），可以自己选择：
+  - symbol（从当前可交易 USDT-M PERPETUAL 列表下拉选择）
+  - side（仅 LONG v1；如果你愿意可留接口给 SHORT）
+  - 杠杆 leverage（1x~50x，默认 3x）
+  - 下单方式：Market（按 markPrice 成交）
+  - 下单金额（USDT notional）或 下单保证金（margin USDT，二选一）
+  - 可选：止损止盈（SL/TP%）
+- 下单后进入同一个 paper engine 的持仓与日志系统（和 /paper.html 共用资金、持仓、手续费、PnL、风控）。
+- 这个页面必须能独立“开仓/加仓/部分平仓/全平”，并展示当前账户状态与持仓列表。
+- 必须有快捷按钮：
+  - Close 25% / 50% / 100%（针对单个持仓）
+  - Close All（全平所有持仓）
+- 必须加风控：
+  - 若下单所需保证金 > 可用 cash，拒绝并返回错误提示
+  - 若超出 maxOpenPositions（可配置），拒绝或提示
+  - 手续费照常扣
+- 必须记录日志（trades log）：
+  - OPEN_MANUAL / ADD_MANUAL / CLOSE_MANUAL_PARTIAL / CLOSE_MANUAL_ALL
+  - reason 里写明：symbol、leverage、notional/margin、price、SL/TP（如有）
+
+新增页面 2：Weekly Paper Summary
+- 路径：/weekly.html
+- 目标：按“每周（自然周，周一~周日，按服务器时区或固定 UTC+8）”生成模拟交易总结报表。
+- 展示内容必须包含（至少）：
+  - 起始权益、期末权益、周收益（USDT 与 %）
+  - realizedPnL、unrealizedPnL、fees
+  - 交易次数、胜率、平均盈利/平均亏损、profit factor（可选）
+  - 最大回撤（max drawdown）与最大单笔回撤（可选）
+  - 最赚钱的 3 个 symbol、最亏的 3 个 symbol
+  - 每日权益曲线（周内 7 天点即可）或每次交易后的 equity curve（简单折线图即可，Chart 可用原生 canvas 或轻量库；尽量不加依赖）
+  - 交易列表（本周过滤后的 trades log）
+- 需要后端支持 weekly aggregation：根据 trades log 与 equity snapshots 生成。
+- 要支持切换周：下拉选择最近 N=12 周，或者 “上一周/下一周”按钮。
+- 每次打开页面都要实时计算（基于当前 paper 数据），不需要数据库；但要将 trades log 与 equity snapshots 持久化到本地 JSON 文件（例如 /data/paper.json），避免 Replit 重启丢数据（如果文件写入失败，退化到内存也可，但要提示）。
+
+========================
+后端新增/修改要求
+========================
+1) Paper engine 扩展
+- 现在 paper engine 同时支持两类交易来源：
+  A) AUTO（策略触发）
+  B) MANUAL（freedom 页面手动下单）
+- 统一用一个账户：cash/equity/positions/trades/fees。
+- positions 结构需支持：
+  - leverage（每个仓位独立）
+  - entryPrice（若加仓需计算加权 avgEntry）
+  - qtyTotal, qtyRemaining
+  - marginUsed（简化：notional/leverage）
+  - optional SL/TP（百分比或价格）
+  - source: "AUTO" | "MANUAL"
+  - tags: entryMode/regime（AUTO 才有）
+- 必须支持加仓（MANUAL add）：
+  - add notional 后更新 avgEntry、qty、marginUsed
+- 必须支持部分平仓（MANUAL close percent）：
+  - 关闭比例，按 markPrice 成交，扣 fee，更新 realizedPnL
+
+2) 新 API endpoints（必须）
+- GET /api/symbols
+  - 返回 USDT-M PERPETUAL 可交易 symbol 列表（缓存自 exchangeInfo）
+- POST /api/paper/manual/open
+  - body: { symbol, leverage, inputType: "NOTIONAL"|"MARGIN", amountUSDT, slPct?, tpPct? }
+  - 返回：{ ok, position, trade }
+- POST /api/paper/manual/add
+  - body: { symbol, inputType, amountUSDT }
+- POST /api/paper/manual/close
+  - body: { symbol, closePct }   // 0.25 / 0.5 / 1.0
+- POST /api/paper/manual/closeAll
+- GET /api/paper/weekly?weekStart=YYYY-MM-DD
+  - 返回 weekly summary（见下方结构）
+- GET /api/paper/weeks
+  - 返回最近 N 周的 weekStart 列表，供前端下拉
+
+Weekly summary 返回结构（示例）
+{
+  weekStart, weekEnd,
+  startEquity, endEquity, weekReturnPct,
+  realizedPnl, unrealizedPnl, fees,
+  tradesCount, winRate,
+  avgWin, avgLoss, profitFactor,
+  maxDrawdownPct,
+  topWinners: [{symbol, pnl}],
+  topLosers: [{symbol, pnl}],
+  equityCurve: [{t, equity}],
+  trades: [ ...filteredTradesThisWeek ]
+}
+
+3) 数据持久化（强制）
+- 新建 /src/storage.js：
+  - loadPaperState() 从 /data/paper.json 读取
+  - savePaperState(state) 写入（节流：最多每 3 秒写一次，避免频繁 I/O）
+- server 启动时加载 paper state；每次 trade/position 变化时触发保存
+- 若写入失败：console warn + 继续用内存
+
+========================
+前端新增页面要求
+========================
+1) /public/freedom.html + /public/freedom.js
+- 顶部显示账户概览（equity/cash/uPnL/rPnL/fees）
+- 下单面板：
+  - symbol 下拉（从 /api/symbols 拉）
+  - leverage slider/input（1~50）
+  - 输入方式切换：Notional USDT / Margin USDT
+  - amount 输入框
+  - SL/TP 可选（百分比）
+  - Submit 按钮
+- 持仓表（与 paper.html 类似，但每行加按钮）：
+  - Close 25/50/100
+- Trade log（最近 50 条）
+- 错误提示（余额不足/参数不合法）
+
+2) /public/weekly.html + /public/weekly.js
+- 周选择下拉 + 上一周/下一周
+- Summary cards（本周结果）
+- Equity curve chart（简单折线）
+- Top winners/losers 列表
+- Trades table（本周 trades）
+
+3) 导航
+- 在所有页面顶部加统一导航：
+  - Watchlist
+  - Paper Account（自动策略）
+  - Paper Trading Freedom（手动）
+  - Weekly Summary
+
+========================
+配置项（src/config.js）
+========================
+新增 paper.manual：
+- minNotionalUSDT=10
+- leverageMin=1
+- leverageMax=50
+- maxOpenPositions=3（沿用或独立）
+新增 weekly：
+- timezone="Asia/Shanghai"（或固定 UTC+8）
+- weeksBack=12
+新增 storage：
+- saveThrottleMs=3000
+
+========================
+最终交付（必须）
+========================
+- 新增文件：
+  - /public/freedom.html
+  - /public/freedom.js
+  - /public/weekly.html
+  - /public/weekly.js
+  - /src/storage.js
+- 修改文件：
+  - server.js（增加路由、静态页面、加载/保存）
+  - /src/paper.js（支持 manual 下单/加仓/平仓）
+  - /src/config.js（新增配置）
+  - /public/styles.css（可复用现有样式，增加少量即可）
+  - README.md（增加 Freedom 与 Weekly 的使用说明）
+- 输出所有新增/修改文件的完整内容（不是片段），保证复制到 Replit 后 `npm start` 可运行。
+- 必须强调：全部为模拟，不会触发真实交易。
+
+现在开始实现并输出全部相关文件内容。

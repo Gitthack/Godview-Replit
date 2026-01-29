@@ -223,6 +223,156 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/paper/manual/open", async (req, res) => {
+    try {
+      const { symbol, leverage, inputType, amountUSDT, slPct, tpPct } = req.body;
+      
+      if (!symbol || !leverage || !inputType || !amountUSDT) {
+        return res.status(400).json({ error: "Missing required fields: symbol, leverage, inputType, amountUSDT" });
+      }
+
+      const prices = await getAllMarkPrices();
+      const markPriceStr = prices.get(symbol);
+      if (!markPriceStr) {
+        return res.status(400).json({ error: `Cannot get mark price for ${symbol}` });
+      }
+      const markPrice = parseFloat(markPriceStr);
+
+      const result = await paperEngine.manualOpen(
+        symbol,
+        leverage,
+        inputType,
+        amountUSDT,
+        markPrice,
+        slPct,
+        tpPct
+      );
+
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+
+      res.json({ success: true, position: result.position, trade: result.trade });
+    } catch (err) {
+      console.error("Error opening manual position:", err);
+      res.status(500).json({ error: "Failed to open manual position" });
+    }
+  });
+
+  app.post("/api/paper/manual/add", async (req, res) => {
+    try {
+      const { symbol, inputType, amountUSDT } = req.body;
+      
+      if (!symbol || !inputType || !amountUSDT) {
+        return res.status(400).json({ error: "Missing required fields: symbol, inputType, amountUSDT" });
+      }
+
+      const prices = await getAllMarkPrices();
+      const markPriceStr = prices.get(symbol);
+      if (!markPriceStr) {
+        return res.status(400).json({ error: `Cannot get mark price for ${symbol}` });
+      }
+      const markPrice = parseFloat(markPriceStr);
+
+      const result = await paperEngine.manualAdd(symbol, inputType, amountUSDT, markPrice);
+
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+
+      res.json({ success: true, position: result.position, trade: result.trade });
+    } catch (err) {
+      console.error("Error adding to manual position:", err);
+      res.status(500).json({ error: "Failed to add to manual position" });
+    }
+  });
+
+  app.post("/api/paper/manual/close", async (req, res) => {
+    try {
+      const { symbol, closePct } = req.body;
+      
+      if (!symbol || closePct === undefined) {
+        return res.status(400).json({ error: "Missing required fields: symbol, closePct" });
+      }
+
+      const prices = await getAllMarkPrices();
+      const markPriceStr = prices.get(symbol);
+      if (!markPriceStr) {
+        return res.status(400).json({ error: `Cannot get mark price for ${symbol}` });
+      }
+      const markPrice = parseFloat(markPriceStr);
+
+      const result = await paperEngine.manualClose(symbol, closePct, markPrice);
+
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+
+      res.json({ success: true, position: result.position, trade: result.trade });
+    } catch (err) {
+      console.error("Error closing manual position:", err);
+      res.status(500).json({ error: "Failed to close manual position" });
+    }
+  });
+
+  app.post("/api/paper/manual/close-all", async (req, res) => {
+    try {
+      const pricesStr = await getAllMarkPrices();
+      const prices = new Map<string, number>();
+      const entries = Array.from(pricesStr.entries());
+      for (const [symbol, priceStr] of entries) {
+        prices.set(symbol, parseFloat(priceStr));
+      }
+      const result = await paperEngine.manualCloseAll(prices);
+
+      res.json({ success: true, closedCount: result.closedCount, totalPnl: result.totalPnl });
+    } catch (err) {
+      console.error("Error closing all positions:", err);
+      res.status(500).json({ error: "Failed to close all positions" });
+    }
+  });
+
+  app.get("/api/paper/weekly", async (req, res) => {
+    try {
+      const weekStartStr = req.query.weekStart as string;
+      const weekEndStr = req.query.weekEnd as string;
+
+      let weekStart: Date;
+      let weekEnd: Date;
+
+      if (weekStartStr && weekEndStr) {
+        weekStart = new Date(weekStartStr);
+        weekEnd = new Date(weekEndStr);
+        weekEnd.setHours(23, 59, 59, 999);
+      } else {
+        const now = new Date();
+        weekEnd = new Date(now);
+        weekEnd.setDate(now.getDate() - now.getDay());
+        weekEnd.setHours(23, 59, 59, 999);
+        
+        weekStart = new Date(weekEnd);
+        weekStart.setDate(weekEnd.getDate() - 6);
+        weekStart.setHours(0, 0, 0, 0);
+      }
+
+      const summary = paperEngine.getWeeklySummary(weekStart, weekEnd);
+      res.json(summary);
+    } catch (err) {
+      console.error("Error getting weekly summary:", err);
+      res.status(500).json({ error: "Failed to get weekly summary" });
+    }
+  });
+
+  app.get("/api/paper/weeks", (_req, res) => {
+    try {
+      const weeks = paperEngine.getAvailableWeeks(12);
+      res.json(weeks);
+    } catch (err) {
+      console.error("Error getting available weeks:", err);
+      res.status(500).json({ error: "Failed to get available weeks" });
+    }
+  });
+
   signalProcessInterval = setInterval(async () => {
     try {
       const topMovers = await getTopMovers(30);
