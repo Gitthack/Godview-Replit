@@ -116,17 +116,30 @@ export async function registerRoutes(
   app.get("/api/commodities", async (req, res) => {
     try {
       const prices = await getAllMarkPrices();
-      const commodities: Array<{ symbol: string; name: string; price: number; change24h?: number }> = [];
+      const tickers = await getTopMovers(200);
+      const commodities: Array<{ symbol: string; name: string; price: number; change24h?: number; element: string }> = [];
       
       const goldPriceStr = prices.get("PAXGUSDT");
       if (goldPriceStr) {
-        const tickers = await getTopMovers(200);
         const goldTicker = tickers.find(t => t.symbol === "PAXGUSDT");
         commodities.push({
           symbol: "PAXGUSDT",
           name: "Gold (PAXG)",
           price: parseFloat(goldPriceStr),
           change24h: goldTicker ? parseFloat(goldTicker.priceChangePercent) : undefined,
+          element: "Au",
+        });
+      }
+      
+      const silverPriceStr = prices.get("XAGUSDT");
+      if (silverPriceStr) {
+        const silverTicker = tickers.find(t => t.symbol === "XAGUSDT");
+        commodities.push({
+          symbol: "XAGUSDT",
+          name: "Silver (XAG)",
+          price: parseFloat(silverPriceStr),
+          change24h: silverTicker ? parseFloat(silverTicker.priceChangePercent) : undefined,
+          element: "Ag",
         });
       }
       

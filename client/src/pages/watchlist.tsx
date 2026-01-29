@@ -13,6 +13,7 @@ interface Commodity {
   name: string;
   price: number;
   change24h?: number;
+  element: string;
 }
 
 function SignalBadge({ color, symbol }: { color: string; symbol?: string }) {
@@ -274,8 +275,8 @@ export default function Watchlist() {
                     onClick={() => setSelectedSymbol(commodity.symbol)}
                     data-testid={`commodity-${commodity.symbol}`}
                   >
-                    <div className="w-8 h-8 rounded-full bg-amber-500/20 flex items-center justify-center">
-                      <span className="text-amber-400 text-sm font-bold">Au</span>
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center ${commodity.element === "Ag" ? "bg-slate-400/20" : "bg-amber-500/20"}`}>
+                      <span className={`text-sm font-bold ${commodity.element === "Ag" ? "text-slate-300" : "text-amber-400"}`}>{commodity.element}</span>
                     </div>
                     <div>
                       <div className="text-sm font-medium">{commodity.name}</div>
