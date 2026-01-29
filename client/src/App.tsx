@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Navigation } from "@/components/navigation";
 import Watchlist from "@/pages/watchlist";
 import PaperAccount from "@/pages/paper-account";
+import PaperReady from "@/pages/paper-ready";
 import Weekly from "@/pages/weekly";
 import NotFound from "@/pages/not-found";
 
@@ -14,6 +15,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Watchlist} />
       <Route path="/paper" component={PaperAccount} />
+      <Route path="/paper-ready" component={PaperReady} />
       <Route path="/weekly" component={Weekly} />
       <Route component={NotFound} />
     </Switch>

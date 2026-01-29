@@ -1,0 +1,105 @@
+你是资深全栈 + 量化工程师。请在我现有的 Replit 项目 “Binance Futures Signal Watcher + Paper Trader” 上做改动：把现有的 Paper Trading 页面与逻辑“复制”成一个全新的页面与独立的模拟账户，所有交易都为模拟（绝对不连接真实下单接口）。
+
+========================
+A) 新页面与新账户（必须独立）
+========================
+1) 新页面名称与路径
+- 页面名：Paper Trading (1K 20x)
+- 路径：/paper_ready.html
+- 入口导航：在所有页面顶部导航栏增加一个链接指向 /paper_ready.html
+
+2) 新模拟账户必须与原 Paper Account 完全分开
+- 原来的 /paper.html 与原 paper engine 不要改动它的数据（保留原账户）
+- 新页面 /paper_ready.html 使用一个新的 paper engine 实例（或新的 state namespace）
+- 新账户的 state、positions、trades、settings 都独立保存与读取
+- 新账户初始资金固定：initialEquityUSDT = 1000（不可在 UI 修改，写死）
+
+3) 新账户的自动交易规则（只做多）
+- 触发信号：每当某个 symbol 的信号变为 Ready（绿灯）并且满足去重条件，就自动开多
+- 每次开仓使用固定“投入资金”：
+  - 使用 capitalPerTradeUSDT = 500 作为“保证金投入（margin used）”
+  - 使用 leverage = 20x（固定）
+  - 所以名义仓位 notional = 500 * 20 = 10,000 USDT
+- 资金约束：
+  - 若可用 cash < 500，则本次不下单，并在日志记录 “SKIP: insufficient cash”
+  - 允许最多同时持仓 maxOpenPositions = 2（固定，避免爆仓式同时开太多）
+  - 同一 symbol 只允许一个持仓（已有则跳过）
+- 手续费照常：feeRate = 0.0004 每边（开仓扣一次，平仓再扣一次）
+- 成交价：用 Binance markPrice（premiumIndex）作为模拟成交价
+
+4) 去重与冷却（必须）
+- 同一 symbol 在以下情况下不得重复开仓：
+  - 该 symbol 已有未平仓仓位
+  - 或者在 signalCooldownMs（默认 30s）内已触发过 Ready-entry
+  - 或者同一根 30m K 线内只允许触发一次（用 lastSignalCandleTime 去重）
+- Ready-entry 只能在信号从 非Ready -> Ready 的“变更事件”触发，不允许一直处于 Ready 时每轮轮询都重复开仓
+
+5) 平仓逻辑（保持简单但可运行）
+- 你可以沿用我之前的 Exit Plan（TP1/TP2/Runner/Stall）来管理盈利退出
+- 但如果实现太重，v1 允许使用简化版（必须二选一，优先沿用 Exit Plan）：
+  - 简化版默认：
+    - 止损 SL = 2.5%
+    - 止盈 TP = 6%
+    - Runner：30m 收盘跌破 EMA10 立即全平
+    - Red Overheat 立即全平
+- 不管选哪套，都要写入 trades log：OPEN_AUTO_READY / CLOSE_*，并含 reason 与数值
+
+========================
+B) 后端 API 与文件结构（必须）
+========================
+1) 新账户的 API endpoints（独立命名空间）
+- GET /api/paper_ready/state
+- POST /api/paper_ready/reset
+  - 重置新账户回到 initialEquity=1000、清空持仓与日志
+- POST /api/paper_ready/toggle
+  - 暂停/恢复自动交易（默认开启）
+- （可选）POST /api/paper_ready/closeAll
+
+2) 新账户的数据持久化（必须）
+- 存储到单独文件：/data/paper_ready.json
+- 启动时加载；交易/状态变化时写入（节流 3 秒）
+- 如果写入失败：console warn + 继续使用内存
+
+3) 代码组织（必须清晰）
+- 建议新增：
+  - /src/paper_ready.js（新账户引擎，复用 paper.js 的通用函数也行）
+  - /src/storage.js 增加一个通用 save/load（如果已有就复用）
+- server.js：
+  - 注册新的静态页面 /paper_ready.html
+  - 注册新的 API 路由 /api/paper_ready/*
+  - 启动后 console 输出访问路径
+
+========================
+C) 前端新页面 UI（paper_ready.html）
+========================
+必须包含：
+- 顶部账户卡片：Equity / Cash / Unrealized PnL / Realized PnL / Fees / AutoTrading状态
+- 固定策略参数展示（不可编辑）：
+  - initialEquity=1000
+  - capitalPerTrade=500
+  - leverage=20x
+  - maxOpenPositions=2
+  - trigger=Ready(绿灯)
+- 持仓表：symbol、entry、mark、qty、notional、marginUsed、uPnL（USDT/%）、openedAt
+- 交易日志表：时间、symbol、action、price、qty、fee、pnl、reason
+- 控制按钮：
+  - Reset（重置账户）
+  - Pause/Resume（暂停/恢复自动开仓）
+  - Close All（可选但加分）
+
+前端轮询：
+- 每 2-5 秒拉一次 /api/paper_ready/state 刷新 UI（最小 DOM 更新）
+
+========================
+D) 最终交付（必须）
+========================
+请输出所有新增/修改文件的完整内容（不是片段），保证复制到 Replit 后 `npm start` 可运行。
+必须确保：
+- 新页面 /paper_ready.html 可访问
+- 新账户独立、初始资金=1000
+- Ready(绿灯) 触发就自动开仓：保证金 500、杠杆 20x
+- 所有交易都是模拟（UI 清楚提示）
+- 有去重与冷却，避免重复开仓刷爆
+- 有基本平仓逻辑并记录日志
+
+现在开始实现并输出全部相关文件内容。

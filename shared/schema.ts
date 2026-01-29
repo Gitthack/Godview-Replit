@@ -314,3 +314,106 @@ export type InsertPaperAccountState = z.infer<typeof insertPaperAccountStateSche
 export type SelectPaperTrade = typeof paperTrades.$inferSelect;
 export type SelectPaperPosition = typeof paperPositions.$inferSelect;
 export type SelectPaperAccountState = typeof paperAccountState.$inferSelect;
+
+export const paperReadyTrades = pgTable("paper_ready_trades", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
+  symbol: text("symbol").notNull(),
+  action: text("action").notNull(),
+  price: real("price").notNull(),
+  qty: real("qty").notNull(),
+  notional: real("notional").notNull(),
+  fee: real("fee").notNull(),
+  pnl: real("pnl"),
+  reason: text("reason").notNull(),
+});
+
+export const paperReadyPositions = pgTable("paper_ready_positions", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  symbol: text("symbol").notNull().unique(),
+  side: text("side").notNull(),
+  entryPrice: real("entry_price").notNull(),
+  markPrice: real("mark_price").notNull(),
+  qty: real("qty").notNull(),
+  notional: real("notional").notNull(),
+  leverage: integer("leverage").notNull(),
+  unrealizedPnl: real("unrealized_pnl").notNull(),
+  unrealizedPnlPercent: real("unrealized_pnl_percent").notNull(),
+  stopLossPrice: real("stop_loss_price").notNull(),
+  takeProfitPrice: real("take_profit_price").notNull(),
+  openedAt: bigint("opened_at", { mode: "number" }).notNull(),
+  signalReason: text("signal_reason").notNull(),
+});
+
+export const paperReadyAccountState = pgTable("paper_ready_account_state", {
+  id: serial("id").primaryKey(),
+  cash: real("cash").notNull(),
+  realizedPnl: real("realized_pnl").notNull(),
+  winningTrades: integer("winning_trades").notNull(),
+  totalClosedTrades: integer("total_closed_trades").notNull(),
+  isPaused: boolean("is_paused").notNull(),
+  tradeCounter: integer("trade_counter").notNull(),
+});
+
+export const insertPaperReadyTradeSchema = createInsertSchema(paperReadyTrades).omit({ id: true });
+export const insertPaperReadyPositionSchema = createInsertSchema(paperReadyPositions).omit({ id: true });
+export const insertPaperReadyAccountStateSchema = createInsertSchema(paperReadyAccountState).omit({ id: true });
+
+export type InsertPaperReadyTrade = z.infer<typeof insertPaperReadyTradeSchema>;
+export type InsertPaperReadyPosition = z.infer<typeof insertPaperReadyPositionSchema>;
+export type InsertPaperReadyAccountState = z.infer<typeof insertPaperReadyAccountStateSchema>;
+
+export interface PaperReadyPosition {
+  id: string;
+  symbol: string;
+  side: "LONG";
+  entryPrice: number;
+  markPrice: number;
+  qty: number;
+  notional: number;
+  leverage: number;
+  marginUsed: number;
+  unrealizedPnl: number;
+  unrealizedPnlPercent: number;
+  stopLossPrice: number;
+  takeProfitPrice: number;
+  openedAt: number;
+  signalReason: string;
+}
+
+export interface PaperReadyTrade {
+  id: string;
+  timestamp: number;
+  symbol: string;
+  action: "OPEN_AUTO_READY" | "CLOSE_TP" | "CLOSE_SL" | "CLOSE_RUNNER" | "CLOSE_RED";
+  price: number;
+  qty: number;
+  notional: number;
+  fee: number;
+  pnl: number | null;
+  reason: string;
+}
+
+export interface PaperReadyState {
+  equity: number;
+  cash: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  totalFees: number;
+  positions: PaperReadyPosition[];
+  trades: PaperReadyTrade[];
+  isPaused: boolean;
+  winRate: number;
+  totalTrades: number;
+  winningTrades: number;
+  params: {
+    initialCapital: number;
+    capitalPerTrade: number;
+    leverage: number;
+    maxPositions: number;
+    slPct: number;
+    tpPct: number;
+  };
+}
