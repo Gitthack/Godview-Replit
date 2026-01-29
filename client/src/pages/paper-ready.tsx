@@ -361,13 +361,11 @@ export default function PaperReady() {
         </CardHeader>
         <CardContent>
           {state?.positions && state.positions.length > 0 ? (
-            <ScrollArea className="h-[250px]">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pr-4">
-                {state.positions.map((position, index) => (
-                  <PositionCard key={`pos-${position.id}-${index}`} position={position} />
-                ))}
-              </div>
-            </ScrollArea>
+            <div className="space-y-3">
+              {state.positions.map((position, index) => (
+                <PositionCard key={`pos-${position.id}-${index}`} position={position} />
+              ))}
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
               <Activity className="w-8 h-8 mb-2" />
