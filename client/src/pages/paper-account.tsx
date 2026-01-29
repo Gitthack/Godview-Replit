@@ -628,10 +628,10 @@ export default function PaperAccount() {
           </CardHeader>
           <CardContent>
             {state?.positions && state.positions.length > 0 ? (
-              <ScrollArea className="max-h-[400px]">
+              <ScrollArea className="h-[300px]">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pr-4">
-                  {state.positions.map((position) => (
-                    <PositionCard key={position.id} position={position} />
+                  {state.positions.map((position, index) => (
+                    <PositionCard key={`pos-${position.id}-${index}`} position={position} />
                   ))}
                 </div>
               </ScrollArea>
@@ -699,10 +699,12 @@ export default function PaperAccount() {
           </CardHeader>
           <CardContent className="p-0">
             {state?.trades && state.trades.length > 0 ? (
-              <ScrollArea className="max-h-[500px]">
-                {state.trades.slice().reverse().map((trade) => (
-                  <TradeRow key={trade.id} trade={trade} />
-                ))}
+              <ScrollArea className="h-[400px]">
+                <div className="pr-4">
+                  {state.trades.slice().reverse().map((trade, index) => (
+                    <TradeRow key={`trade-${trade.id}-${index}`} trade={trade} />
+                  ))}
+                </div>
               </ScrollArea>
             ) : (
               <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
