@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { getExecutionPrice } from "./binance";
 import { 
   paperBiTrades, 
   paperBiPositions, 
@@ -432,7 +433,11 @@ class PaperBiEngine {
 
     const margin = PaperBiEngine.MARGIN_PER_TRADE;
     const notional = margin * PaperBiEngine.LEVERAGE;
-    const qty = notional / markPrice;
+
+    const orderSide = side === "LONG" ? "BUY" : "SELL";
+    const { price: entryPrice, slippagePct } = await getExecutionPrice(symbol, orderSide, notional, markPrice);
+
+    const qty = notional / entryPrice;
     const fee = notional * PaperBiEngine.FEE_RATE;
 
     this.cash -= margin + fee;
@@ -440,15 +445,15 @@ class PaperBiEngine {
     this.tradeCounter++;
 
     const slPrice = side === "LONG"
-      ? markPrice * (1 - PaperBiEngine.STOP_LOSS_PCT)
-      : markPrice * (1 + PaperBiEngine.STOP_LOSS_PCT);
+      ? entryPrice * (1 - PaperBiEngine.STOP_LOSS_PCT)
+      : entryPrice * (1 + PaperBiEngine.STOP_LOSS_PCT);
 
     const position: PaperBiPosition = {
       id: `bi-pos-${this.tradeCounter}`,
       symbol,
       side,
-      entryPrice: markPrice,
-      markPrice,
+      entryPrice,
+      markPrice: entryPrice,
       qty,
       qtyRemaining: qty,
       notional,
@@ -458,7 +463,7 @@ class PaperBiEngine {
       unrealizedPnlPercent: 0,
       stopLossPrice: slPrice,
       openedAt: Date.now(),
-      signalReason: reason,
+      signalReason: `${reason} | Slippage: ${slippagePct.toFixed(3)}%`,
       entryMode: mode,
       exitPlan: {
         tp1Done: false,
@@ -483,19 +488,19 @@ class PaperBiEngine {
       symbol,
       side,
       action: `OPEN_${side}`,
-      price: markPrice,
+      price: entryPrice,
       qty,
       notional,
       fee,
       pnl: null,
-      reason,
+      reason: `${reason} | Slippage: ${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
     await this.saveTrade(trade);
     this.scheduleSave();
 
-    console.log(`[PAPER_BI] OPEN ${side} ${symbol} @ $${markPrice.toFixed(4)}, qty=${qty.toFixed(6)}, margin=$${margin}`);
+    console.log(`[PAPER_BI] OPEN ${side} ${symbol} @ $${entryPrice.toFixed(4)}, slip=${slippagePct.toFixed(3)}%, qty=${qty.toFixed(6)}, margin=$${margin}`);
   }
 
   async updateMarkPrices(prices: Map<string, number>): Promise<void> {
@@ -651,7 +656,7 @@ class PaperBiEngine {
   private async closePosition(
     symbol: string,
     qty: number,
-    price: number,
+    markPrice: number,
     action: string,
     reason: string
   ): Promise<void> {
@@ -659,12 +664,17 @@ class PaperBiEngine {
     if (!position) return;
 
     const closingQty = Math.min(qty, position.qtyRemaining);
-    const notional = closingQty * price;
+    const estimatedNotional = closingQty * markPrice;
+
+    const exitOrderSide = position.side === "LONG" ? "SELL" : "BUY";
+    const { price: exitPrice, slippagePct } = await getExecutionPrice(symbol, exitOrderSide, estimatedNotional, markPrice);
+
+    const notional = closingQty * exitPrice;
     const fee = notional * PaperBiEngine.FEE_RATE;
     
     const priceDiff = position.side === "LONG"
-      ? (price - position.entryPrice)
-      : (position.entryPrice - price);
+      ? (exitPrice - position.entryPrice)
+      : (position.entryPrice - exitPrice);
     const pnl = priceDiff * closingQty - fee;
 
     const marginToReturn = position.marginUsed * (closingQty / position.qty);
@@ -681,12 +691,12 @@ class PaperBiEngine {
       symbol,
       side: position.side,
       action,
-      price,
+      price: exitPrice,
       qty: closingQty,
       notional,
       fee,
       pnl,
-      reason,
+      reason: `${reason} | Slippage: ${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
@@ -697,10 +707,10 @@ class PaperBiEngine {
       if (pnl > 0) this.winningTrades++;
       this.positions.delete(symbol);
       await this.deletePosition(symbol);
-      console.log(`[PAPER_BI] CLOSE ${position.side} ${symbol} fully @ $${price.toFixed(4)}, pnl=$${pnl.toFixed(2)}`);
+      console.log(`[PAPER_BI] CLOSE ${position.side} ${symbol} fully @ $${exitPrice.toFixed(4)}, slip=${slippagePct.toFixed(3)}%, pnl=$${pnl.toFixed(2)}`);
     } else {
       await this.savePosition(position);
-      console.log(`[PAPER_BI] PARTIAL CLOSE ${position.side} ${symbol} ${closingQty.toFixed(6)} @ $${price.toFixed(4)}, pnl=$${pnl.toFixed(2)}`);
+      console.log(`[PAPER_BI] PARTIAL CLOSE ${position.side} ${symbol} ${closingQty.toFixed(6)} @ $${exitPrice.toFixed(4)}, slip=${slippagePct.toFixed(3)}%, pnl=$${pnl.toFixed(2)}`);
     }
 
     this.scheduleSave();

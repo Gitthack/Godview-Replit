@@ -1,5 +1,6 @@
 import { config } from "./config";
 import { db } from "./db";
+import { getExecutionPrice } from "./binance";
 import { 
   paperReadyTrades, 
   paperReadyPositions, 
@@ -264,9 +265,12 @@ class PaperReadyEngine {
     await this.openPosition(symbol, markPrice);
   }
 
-  private async openPosition(symbol: string, entryPrice: number): Promise<void> {
+  private async openPosition(symbol: string, markPrice: number): Promise<void> {
     const marginUsed = PaperReadyEngine.CAPITAL_PER_TRADE;
     const notional = marginUsed * PaperReadyEngine.LEVERAGE;
+
+    const { price: entryPrice, slippagePct } = await getExecutionPrice(symbol, "BUY", notional, markPrice);
+    
     const qty = notional / entryPrice;
     const fee = notional * PaperReadyEngine.FEE_RATE;
 
@@ -292,7 +296,7 @@ class PaperReadyEngine {
       stopLossPrice,
       takeProfitPrice,
       openedAt: Date.now(),
-      signalReason: "Ready signal (GREEN)",
+      signalReason: `Ready signal (GREEN) | Slippage: ${slippagePct.toFixed(3)}%`,
     };
 
     this.positions.set(symbol, position);
@@ -309,7 +313,7 @@ class PaperReadyEngine {
       notional,
       fee,
       pnl: null,
-      reason: `Ready signal | Margin: $${marginUsed} | Lev: ${PaperReadyEngine.LEVERAGE}x | SL: ${(PaperReadyEngine.SL_PCT * 100).toFixed(1)}% | TP: ${(PaperReadyEngine.TP_PCT * 100).toFixed(1)}%`,
+      reason: `Ready signal | Margin: $${marginUsed} | Lev: ${PaperReadyEngine.LEVERAGE}x | Slippage: ${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
@@ -317,7 +321,7 @@ class PaperReadyEngine {
     await this.savePosition(position);
     this.scheduleSave();
 
-    console.log(`[PAPER_READY] Opened ${symbol}: qty=${qty.toFixed(6)}, entry=${entryPrice.toFixed(6)}, margin=$${marginUsed}`);
+    console.log(`[PAPER_READY] Opened ${symbol}: qty=${qty.toFixed(6)}, entry=${entryPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, margin=$${marginUsed}`);
   }
 
   async updateMarkPrices(markPrices: Map<string, number>): Promise<void> {
@@ -374,12 +378,15 @@ class PaperReadyEngine {
 
   private async closePosition(
     symbol: string,
-    exitPrice: number,
+    markPrice: number,
     action: PaperReadyTrade["action"],
     reason: string
   ): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
+
+    const estimatedNotional = position.qty * markPrice;
+    const { price: exitPrice, slippagePct } = await getExecutionPrice(symbol, "SELL", estimatedNotional, markPrice);
 
     const notional = position.qty * exitPrice;
     const fee = notional * PaperReadyEngine.FEE_RATE;
@@ -405,7 +412,7 @@ class PaperReadyEngine {
       notional,
       fee,
       pnl,
-      reason,
+      reason: `${reason} | Slippage: ${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
@@ -415,7 +422,7 @@ class PaperReadyEngine {
     await this.deletePosition(symbol);
     this.scheduleSave();
 
-    console.log(`[PAPER_READY] Closed ${symbol}: ${action} pnl=$${pnl.toFixed(2)}`);
+    console.log(`[PAPER_READY] Closed ${symbol}: ${action} pnl=$${pnl.toFixed(2)}, slip=${slippagePct.toFixed(3)}%`);
   }
 
   async reset(): Promise<void> {
