@@ -359,15 +359,17 @@ export default function PaperReady() {
             <Badge variant="outline">{state?.positions?.length || 0} / {state?.params?.maxPositions || 2}</Badge>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-0">
           {state?.positions && state.positions.length > 0 ? (
-            <div className="space-y-3">
-              {state.positions.map((position, index) => (
-                <PositionCard key={`pos-${position.id}-${index}`} position={position} />
-              ))}
-            </div>
+            <ScrollArea className="h-[300px]">
+              <div className="p-4 space-y-3">
+                {state.positions.map((position, index) => (
+                  <PositionCard key={`pos-${position.id}-${index}`} position={position} />
+                ))}
+              </div>
+            </ScrollArea>
           ) : (
-            <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
+            <div className="flex flex-col items-center justify-center py-8 px-4 text-muted-foreground">
               <Activity className="w-8 h-8 mb-2" />
               <p>No open positions</p>
               <p className="text-xs">Positions open automatically on Ready (GREEN) signals</p>
