@@ -27,6 +27,33 @@ export const config = {
   
   klineFetchRateLimitPerSecond: 5,
   
+  regime: {
+    paraRSI: 78,
+    paraDist20: 0.10,
+    paraBurstPct: 0.18,
+    paraVolBurst: 3.0,
+    paraBurstPctWithVol: 0.10,
+    contRange12Max: 0.10,
+    contMinBarsAboveEma20: 32,
+    contLookbackBars: 48,
+    contRsiMin: 45,
+    contRsiMax: 70,
+  },
+  
+  entryFilter: {
+    entryMaxRSI: 72,
+    entryMaxDist20: 0.08,
+    wickBodyRatio: 1.5,
+    wickVolMultiplier: 1.5,
+  },
+  
+  continuation: {
+    watchExpireBars: 12,
+    retestBand: 0.003,
+    reclaimVolMultiplier: 1.2,
+    triggerVolMultiplier: 1.2,
+  },
+  
   paper: {
     initialEquityUSDT: 500000,
     capitalPerTrade: 10000,
@@ -47,6 +74,7 @@ export const config = {
       stallBars: 4,
       stallExitPct: 0.50,
       runnerConfirmBars: 1,
+      runnerConfirmBarsParabolic: 0,
       nextTouchWindowBars: 12,
       minQty: 0.0001,
     },

@@ -16,8 +16,17 @@ import type {
   PaperSettings, 
   SignalColor,
   ExitPlanState,
-  Kline
+  Kline,
+  WatchState,
+  Regime,
+  EntryMode,
+  RegimeInfo
 } from "@shared/schema";
+import { 
+  classifyRegime, 
+  checkEntryFilter, 
+  checkContinuationRetest 
+} from "./strategy";
 
 interface SignalTriggerState {
   lastTriggeredAt: number;
@@ -55,6 +64,7 @@ class PaperTradingEngine {
   private klineCache: Map<string, Kline[]> = new Map();
   private initialized: boolean = false;
   private saveDebounce: NodeJS.Timeout | null = null;
+  private activeWatches: Map<string, WatchState> = new Map();
 
   constructor() {
     this.settings = { ...config.paper };
@@ -101,6 +111,8 @@ class PaperTradingEngine {
           openedAt: dbPos.openedAt,
           signalReason: dbPos.signalReason,
           exitPlan: dbPos.exitPlan as ExitPlanState,
+          entryMode: (dbPos.entryMode || "PRE_PUMP_CONFIRM") as EntryMode,
+          currentRegime: (dbPos.currentRegime || "PRE_PUMP") as Regime,
         };
         this.positions.set(position.symbol, position);
       }
@@ -205,6 +217,8 @@ class PaperTradingEngine {
         openedAt: position.openedAt,
         signalReason: position.signalReason,
         exitPlan: position.exitPlan,
+        entryMode: position.entryMode,
+        currentRegime: position.currentRegime,
       };
 
       const existing = await db.select().from(paperPositions).where(eq(paperPositions.symbol, position.symbol)).limit(1);
@@ -245,6 +259,7 @@ class PaperTradingEngine {
       positions: Array.from(this.positions.values()),
       trades: this.trades.slice(-200),
       isPaused: this.isPaused,
+      activeWatches: Array.from(this.activeWatches.values()),
     };
   }
 
@@ -328,6 +343,27 @@ class PaperTradingEngine {
       return;
     }
 
+    const cachedKlines = klines || this.klineCache.get(symbol);
+    const rawKlines = cachedKlines?.map(k => ({
+      openTime: k.openTime,
+      open: k.open,
+      high: k.high,
+      low: k.low,
+      close: k.close,
+      volume: k.volume,
+      closeTime: k.closeTime,
+    })) || [];
+    
+    const regimeResult = classifyRegime(rawKlines);
+    const regime = regimeResult.regime;
+    
+    await this.processWatches(symbol, regime, currentPrice, candleTime, rawKlines);
+    
+    if (regime === "PARABOLIC") {
+      console.log(`[PAPER] ${symbol}: PARABOLIC regime detected - skipping entry`);
+      return;
+    }
+    
     const shouldTrigger =
       (this.settings.tradeOnSignal === "CONFIRM" && signalColor === "YELLOW") ||
       (this.settings.tradeOnSignal === "READY" && (signalColor === "GREEN" || signalColor === "YELLOW"));
@@ -335,9 +371,109 @@ class PaperTradingEngine {
     if (!shouldTrigger) return;
     if (!this.canTriggerSignal(symbol, candleTime)) return;
     if (this.positions.size >= this.settings.maxOpenPositions) return;
+    
+    if (regime === "CONTINUATION") {
+      await this.startContinuationWatch(symbol, candleTime, rawKlines);
+      return;
+    }
+    
+    const peakHigh = rawKlines.length > 0 ? findPeakHigh(cachedKlines!, this.settings.exitPlan.lookbackPeak) : 0;
+    const rsi = regimeResult.metrics.rsi;
+    const priceDistance20 = regimeResult.metrics.priceDistance20;
+    
+    const entryCheck = checkEntryFilter(rawKlines, peakHigh, rsi, priceDistance20);
+    if (!entryCheck.allowed) {
+      console.log(`[PAPER] ${symbol}: Entry blocked - ${entryCheck.reasons.join(", ")}`);
+      return;
+    }
 
-    await this.openPosition(symbol, currentPrice, avgAmplitude, signalColor, klines);
+    await this.openPosition(symbol, currentPrice, avgAmplitude, signalColor, klines, "PRE_PUMP_CONFIRM", regime);
     this.recordSignalTrigger(symbol, candleTime);
+  }
+  
+  private async startContinuationWatch(
+    symbol: string,
+    candleTime: number,
+    klines: { openTime: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number }[]
+  ): Promise<void> {
+    if (this.activeWatches.has(symbol)) return;
+    
+    const peakHigh = klines.length > 0 
+      ? Math.max(...klines.slice(-this.settings.exitPlan.lookbackPeak).map(k => k.high))
+      : 0;
+    
+    const watchExpireBars = config.continuation.watchExpireBars;
+    const candleIntervalMs = 30 * 60 * 1000;
+    
+    const watch: WatchState = {
+      active: true,
+      symbol,
+      startedCandleTime: candleTime,
+      expireCandleTime: candleTime + watchExpireBars * candleIntervalMs,
+      retestSeen: false,
+      retestCandleTime: null,
+      reclaimSeen: false,
+      peakHigh,
+      startKlineIndex: klines.length - 1,
+    };
+    
+    this.activeWatches.set(symbol, watch);
+    console.log(`[PAPER] ${symbol}: Started CONTINUATION watch, expires in ${watchExpireBars} bars`);
+  }
+  
+  private async processWatches(
+    symbol: string,
+    regime: Regime,
+    currentPrice: number,
+    candleTime: number,
+    klines: { openTime: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number }[]
+  ): Promise<void> {
+    const watch = this.activeWatches.get(symbol);
+    if (!watch || !watch.active) return;
+    
+    if (candleTime >= watch.expireCandleTime) {
+      console.log(`[PAPER] ${symbol}: CONTINUATION watch expired`);
+      this.activeWatches.delete(symbol);
+      return;
+    }
+    
+    if (regime === "PARABOLIC") {
+      console.log(`[PAPER] ${symbol}: CONTINUATION watch cancelled - went PARABOLIC`);
+      this.activeWatches.delete(symbol);
+      return;
+    }
+    
+    const retestResult = checkContinuationRetest(klines, watch.startKlineIndex);
+    
+    if (retestResult.retestSeen && !watch.retestSeen) {
+      watch.retestSeen = true;
+      watch.retestCandleTime = candleTime;
+      console.log(`[PAPER] ${symbol}: EMA20 retest detected`);
+    }
+    
+    if (retestResult.reclaimSeen && watch.retestSeen && !watch.reclaimSeen) {
+      watch.reclaimSeen = true;
+      console.log(`[PAPER] ${symbol}: EMA reclaim after retest - triggering entry`);
+      
+      if (this.positions.size < this.settings.maxOpenPositions) {
+        const cachedKlines = this.klineCache.get(symbol);
+        const avgAmplitude = this.calculateAvgAmplitude(klines);
+        await this.openPosition(symbol, currentPrice, avgAmplitude, "GREEN", cachedKlines, "CONTINUATION_RETEST", "CONTINUATION");
+        this.recordSignalTrigger(symbol, candleTime);
+      }
+      
+      this.activeWatches.delete(symbol);
+    }
+  }
+  
+  private calculateAvgAmplitude(klines: { high: number; low: number; close: number }[]): number {
+    if (klines.length < 10) return 0.02;
+    const recent = klines.slice(-10);
+    let sum = 0;
+    for (const k of recent) {
+      sum += (k.high - k.low) / k.close;
+    }
+    return sum / recent.length;
   }
 
   private async processExitPlan(symbol: string, currentPrice: number, candleTime: number): Promise<void> {
@@ -467,7 +603,9 @@ class PaperTradingEngine {
     entryPrice: number,
     avgAmplitude: number,
     signalColor: SignalColor,
-    klines?: Kline[]
+    klines?: Kline[],
+    entryMode: EntryMode = "PRE_PUMP_CONFIRM",
+    regime: Regime = "PRE_PUMP"
   ): Promise<void> {
     const capitalForTrade = this.settings.capitalPerTrade;
     if (this.cash < capitalForTrade) {
@@ -528,8 +666,10 @@ class PaperTradingEngine {
       stopLossPrice: entryPrice * (1 - stopDistancePct),
       takeProfitPrice: entryPrice * (1 + takeProfitPct),
       openedAt: Date.now(),
-      signalReason: signalColor === "YELLOW" ? "Confirm signal" : "Ready signal",
+      signalReason: entryMode === "CONTINUATION_RETEST" ? "Continuation retest" : (signalColor === "YELLOW" ? "Confirm signal" : "Ready signal"),
       exitPlan: exitPlanState,
+      entryMode,
+      currentRegime: regime,
     };
 
     this.positions.set(symbol, position);

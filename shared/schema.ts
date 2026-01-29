@@ -3,8 +3,16 @@ import { pgTable, text, real, integer, boolean, jsonb, serial, bigint } from "dr
 import { createInsertSchema } from "drizzle-zod";
 
 export type SignalColor = "GRAY" | "GREEN" | "YELLOW" | "RED";
+export type Regime = "PRE_PUMP" | "CONTINUATION" | "PARABOLIC";
+export type EntryMode = "PRE_PUMP_CONFIRM" | "CONTINUATION_RETEST" | "NONE";
 
 export const signalColorSchema = z.enum(["GRAY", "GREEN", "YELLOW", "RED"]);
+export const regimeSchema = z.enum(["PRE_PUMP", "CONTINUATION", "PARABOLIC"]);
+
+export interface RegimeInfo {
+  regime: Regime;
+  reasons: string[];
+}
 
 export interface SignalMetrics {
   ema5: number;
@@ -33,6 +41,7 @@ export interface TopMover {
   volume: string;
   quoteVolume: string;
   signal: Signal;
+  regime?: RegimeInfo;
 }
 
 export interface Kline {
@@ -50,8 +59,21 @@ export interface KlineData {
   klines: Kline[];
   indicators: SignalMetrics | null;
   signal: Signal;
+  regime?: RegimeInfo;
   lastPrice: string;
   priceChangePercent: string;
+}
+
+export interface WatchState {
+  active: boolean;
+  symbol: string;
+  startedCandleTime: number;
+  expireCandleTime: number;
+  retestSeen: boolean;
+  retestCandleTime: number | null;
+  reclaimSeen: boolean;
+  peakHigh: number;
+  startKlineIndex: number;
 }
 
 export interface ExitPlanState {
@@ -88,6 +110,8 @@ export interface Position {
   openedAt: number;
   signalReason: string;
   exitPlan: ExitPlanState;
+  entryMode: EntryMode;
+  currentRegime: Regime;
 }
 
 export interface Trade {
@@ -115,6 +139,7 @@ export interface PaperAccountState {
   positions: Position[];
   trades: Trade[];
   isPaused: boolean;
+  activeWatches: WatchState[];
 }
 
 export interface ExitPlanSettings {
@@ -203,6 +228,8 @@ export const paperPositions = pgTable("paper_positions", {
   openedAt: bigint("opened_at", { mode: "number" }).notNull(),
   signalReason: text("signal_reason").notNull(),
   exitPlan: jsonb("exit_plan").notNull(),
+  entryMode: text("entry_mode").notNull().default("PRE_PUMP_CONFIRM"),
+  currentRegime: text("current_regime").notNull().default("PRE_PUMP"),
 });
 
 export const paperAccountState = pgTable("paper_account_state", {

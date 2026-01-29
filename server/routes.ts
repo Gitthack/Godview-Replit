@@ -2,9 +2,10 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh } from "./binance";
 import { calculateSignal } from "./indicators";
+import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
 import { paperSettingsSchema } from "@shared/schema";
-import type { TopMover, KlineData, Kline } from "@shared/schema";
+import type { TopMover, KlineData, Kline, RegimeInfo } from "@shared/schema";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
 let signalProcessInterval: ReturnType<typeof setInterval> | null = null;
@@ -43,6 +44,8 @@ export async function registerRoutes(
           batch.map(async (ticker) => {
             let signal;
             let klines: Kline[] = [];
+            let regime: RegimeInfo | undefined;
+            
             try {
               const rawKlines = await getKlines(ticker.symbol);
               klines = rawKlines.map(k => ({
@@ -55,6 +58,12 @@ export async function registerRoutes(
                 closeTime: k.closeTime,
               }));
               signal = calculateSignal(rawKlines);
+              
+              const regimeResult = classifyRegime(rawKlines);
+              regime = {
+                regime: regimeResult.regime,
+                reasons: regimeResult.reasons,
+              };
               
               if (signal.color === "GREEN" || signal.color === "YELLOW" || signal.color === "RED") {
                 const currentPrice = klines[klines.length - 1]?.close || 0;
@@ -76,6 +85,7 @@ export async function registerRoutes(
                 reasons: ["Failed to fetch kline data"],
                 metrics: null,
               };
+              regime = undefined;
             }
             
             return {
@@ -85,6 +95,7 @@ export async function registerRoutes(
               volume: ticker.volume,
               quoteVolume: ticker.quoteVolume,
               signal,
+              regime,
             };
           })
         );
@@ -107,6 +118,7 @@ export async function registerRoutes(
       
       const rawKlines = await getKlines(symbol);
       const signal = calculateSignal(rawKlines);
+      const regimeResult = classifyRegime(rawKlines);
       
       const klines: Kline[] = rawKlines.map((k) => ({
         openTime: k.openTime,
@@ -126,6 +138,10 @@ export async function registerRoutes(
         klines,
         indicators: signal.metrics,
         signal,
+        regime: {
+          regime: regimeResult.regime,
+          reasons: regimeResult.reasons,
+        },
         lastPrice: ticker?.lastPrice || klines[klines.length - 1]?.close.toString() || "0",
         priceChangePercent: ticker?.priceChangePercent || "0",
       };

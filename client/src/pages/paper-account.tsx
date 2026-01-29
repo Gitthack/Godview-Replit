@@ -27,8 +27,9 @@ import {
   Activity,
   Target,
   Zap,
+  Eye,
 } from "lucide-react";
-import type { PaperAccountState, PaperSettings, Position, Trade } from "@shared/schema";
+import type { PaperAccountState, PaperSettings, Position, Trade, WatchState } from "@shared/schema";
 
 function formatCurrency(value: number): string {
   return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -101,6 +102,24 @@ function ExitPlanBadge({ position }: { position: Position }) {
   );
 }
 
+function RegimeBadge({ regime }: { regime?: string }) {
+  if (!regime) return null;
+  
+  const variants: Record<string, { bg: string; text: string; label: string }> = {
+    PRE_PUMP: { bg: "bg-blue-500/20", text: "text-blue-400", label: "Pre-Pump" },
+    CONTINUATION: { bg: "bg-purple-500/20", text: "text-purple-400", label: "Continuation" },
+    PARABOLIC: { bg: "bg-orange-500/20", text: "text-orange-400", label: "Parabolic" },
+  };
+
+  const v = variants[regime] || { bg: "bg-muted", text: "text-muted-foreground", label: regime };
+
+  return (
+    <Badge className={`${v.bg} ${v.text} border-0 text-[10px]`}>
+      {v.label}
+    </Badge>
+  );
+}
+
 function PositionCard({ position }: { position: Position }) {
   const isPositive = position.unrealizedPnl >= 0;
   const ep = position.exitPlan;
@@ -118,7 +137,10 @@ function PositionCard({ position }: { position: Position }) {
             </div>
             <div>
               <div className="font-medium text-sm">{position.symbol}</div>
-              <Badge className="bg-emerald-500/20 text-emerald-400 border-0 text-[10px]">LONG {position.leverage}x</Badge>
+              <div className="flex items-center gap-1 flex-wrap">
+                <Badge className="bg-emerald-500/20 text-emerald-400 border-0 text-[10px]">LONG {position.leverage}x</Badge>
+                <RegimeBadge regime={position.currentRegime} />
+              </div>
             </div>
           </div>
           <div className="text-right">
@@ -595,6 +617,53 @@ export default function PaperAccount() {
             )}
           </CardContent>
         </Card>
+
+        {state?.activeWatches && state.activeWatches.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex items-center gap-2">
+                <Eye className="w-5 h-5 text-purple-400" />
+                <CardTitle className="text-lg">Continuation Watches</CardTitle>
+                <Badge className="bg-purple-500/20 text-purple-400 border-0">{state.activeWatches.length}</Badge>
+              </div>
+              <CardDescription>Symbols in CONTINUATION regime waiting for EMA20 retest entry</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {state.activeWatches.map((watch) => (
+                  <Card key={watch.symbol} className="bg-purple-500/10 border-purple-500/30">
+                    <CardContent className="p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="font-medium text-sm">{watch.symbol}</div>
+                        <div className="flex items-center gap-1">
+                          {watch.retestSeen && (
+                            <Badge className="bg-yellow-500/20 text-yellow-400 border-0 text-[10px]">RETEST</Badge>
+                          )}
+                          {watch.reclaimSeen && (
+                            <Badge className="bg-emerald-500/20 text-emerald-400 border-0 text-[10px]">RECLAIM</Badge>
+                          )}
+                          {!watch.retestSeen && !watch.reclaimSeen && (
+                            <Badge className="bg-blue-500/20 text-blue-400 border-0 text-[10px]">WATCHING</Badge>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                          <div className="text-muted-foreground">Peak High</div>
+                          <div className="font-mono">${watch.peakHigh.toFixed(4)}</div>
+                        </div>
+                        <div>
+                          <div className="text-muted-foreground">Status</div>
+                          <div className="font-mono">{watch.retestSeen ? (watch.reclaimSeen ? "Ready" : "Waiting reclaim") : "Waiting retest"}</div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader className="pb-3">

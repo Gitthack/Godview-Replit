@@ -47,6 +47,32 @@ The system calculates trading signals on 30-minute candles:
 - **YELLOW (Confirm)**: Green conditions + volume confirmation
 - **RED (Overheat)**: RSI > 75 or price too far from EMA20 - forces position close
 
+### Regime Classification System
+The system classifies each symbol into one of three market regimes (in `server/strategy.ts`):
+
+**Regimes:**
+- **PRE_PUMP**: Default state, early accumulation phase - entry allowed with PRE_PUMP_CONFIRM mode
+- **CONTINUATION**: Mature uptrend with EMA20 trending up - triggers watch state, entry on retest
+- **PARABOLIC**: Overextended move - entry blocked completely
+
+**Regime Detection Logic:**
+- PARABOLIC triggers when: RSI > 78, price > 10% above EMA20, 3-bar burst > 18%, or volume burst > 3x with > 10% move
+- CONTINUATION triggers when: Price above EMA20, EMA20 trending up, tight range < 10%, RSI between 45-70, and 32+ bars above EMA20
+- PRE_PUMP is the default when neither condition is met
+
+**Entry Filters (in PRE_PUMP mode):**
+- entryMaxRSI: 72 - blocks entry if RSI too high
+- entryMaxDist20: 8% - blocks entry if price too far from EMA20
+- wickBodyRatio: 1.5 - blocks entry on consecutive upper wick rejections with volume
+
+### Continuation Watch State Machine
+When a symbol enters CONTINUATION regime with a valid signal:
+1. **Watch Started**: Records start candle time, peak high, expires after 12 bars
+2. **Retest Detection**: Monitors for EMA20 retest (low touches EMA20 band, close holds above)
+3. **Reclaim Detection**: After retest, monitors for EMA10/EMA20 reclaim with volume
+4. **Entry Trigger**: Opens position with CONTINUATION_RETEST entry mode when reclaim confirmed
+5. **Watch Expiry**: Cancels if 12 bars pass or regime becomes PARABOLIC
+
 ### Exit Plan Module
 The paper trading engine uses a sophisticated Exit Plan for position management:
 - **TP1 (50%)**: Sell when price touches peak zone (peakHigh * (1 - 0.6%))

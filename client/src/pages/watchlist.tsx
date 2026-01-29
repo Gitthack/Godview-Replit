@@ -26,6 +26,24 @@ function SignalBadge({ color, symbol }: { color: string; symbol?: string }) {
   );
 }
 
+function RegimeBadge({ regime, symbol }: { regime?: string; symbol?: string }) {
+  if (!regime) return null;
+  
+  const variants: Record<string, { bg: string; text: string; label: string }> = {
+    PRE_PUMP: { bg: "bg-blue-500/20", text: "text-blue-400", label: "Pre-Pump" },
+    CONTINUATION: { bg: "bg-purple-500/20", text: "text-purple-400", label: "Continuation" },
+    PARABOLIC: { bg: "bg-orange-500/20", text: "text-orange-400", label: "Parabolic" },
+  };
+
+  const v = variants[regime] || { bg: "bg-muted", text: "text-muted-foreground", label: regime };
+
+  return (
+    <Badge className={`${v.bg} ${v.text} border-0 font-medium text-xs`} data-testid={`badge-regime-${symbol || regime.toLowerCase()}`}>
+      {v.label}
+    </Badge>
+  );
+}
+
 function SignalCard({ mover, onClick }: { mover: TopMover; onClick: () => void }) {
   const changePercent = parseFloat(mover.priceChangePercent);
   const isPositive = changePercent >= 0;
@@ -64,7 +82,10 @@ function SignalCard({ mover, onClick }: { mover: TopMover; onClick: () => void }
             </span>
           </div>
         </div>
-        <SignalBadge color={color} symbol={mover.symbol} />
+        <div className="flex items-center gap-2 flex-wrap">
+          <RegimeBadge regime={mover.regime?.regime} symbol={mover.symbol} />
+          <SignalBadge color={color} symbol={mover.symbol} />
+        </div>
         {mover.signal.reasons.length > 0 && (
           <div className="mt-2 text-xs text-muted-foreground line-clamp-2">
             {mover.signal.reasons[0]}
@@ -99,7 +120,8 @@ function MoverRow({ mover, onClick }: { mover: TopMover; onClick: () => void }) 
         </div>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2">
+        <RegimeBadge regime={mover.regime?.regime} symbol={mover.symbol} />
         <SignalBadge color={mover.signal.color} symbol={mover.symbol} />
         
         <div className={`flex items-center gap-1 min-w-[80px] justify-end ${isPositive ? "text-emerald-400" : "text-red-400"}`} data-testid={`text-change-${mover.symbol}`}>

@@ -1,0 +1,177 @@
+你是资深量化+全栈工程师。请在现有 Replit 项目 “Binance Futures Signal Watcher + Paper Trader” 的 paper trading 逻辑上，升级一套“新规矩（Regime-aware）”的入场规则：把行情分成 3 类（Pre-pump / Continuation / Parabolic），不同类别使用不同 entry；Parabolic 直接禁入，只做持仓退出管理。Exit 继续沿用我之前的 Exit Plan（TP1/TP2/Runner/Stall），但要让 Parabolic 更早触发风险退出（Red / Overheat risk-off）。
+
+目标
+- 降低追强开仓（尤其是垂直拉升、RSI 极端那种）。
+- 对趋势中的强势盘整（旗形/横盘）采用“确认回踩再进”的续航入场。
+- 保持原本“起涨前结构”优势，同时让系统更稳更像人。
+
+========================
+1) 新的三段行情分类（Regime）
+========================
+对每个 symbol，基于 30m klines + 指标，实时分类为以下三类之一，并返回到前端显示：
+A) PRE_PUMP（起涨前/结构段）
+B) CONTINUATION（趋势中盘整/续航段）
+C) PARABOLIC（垂直拉升/情绪段，禁入）
+
+分类必须在后端完成（src/strategy.js 或放在 src/paper.js 内也行，但要模块化）。
+
+需要的指标（全部基于 30m）：
+- EMA10, EMA20
+- RSI(14)
+- priceDistance20 = (close-EMA20)/EMA20
+- avgAmpRecent、avgAmpPrev、rangeRecent（你已有 squeeze 计算）
+- momentumBurst：最近 3 根 30m 的累计涨幅 burstPct = (close_now/close_3barsAgo - 1)
+- volumeBurst：最近 1 根 volume 相对过去 20 根均量倍数 volNow/volAvg
+
+分类规则（默认参数写进 config，可调）：
+- PARABOLIC（优先级最高）满足任一：
+  1) RSI > 78
+  2) priceDistance20 > 0.10
+  3) burstPct > 0.18（最近 3 根 30m 涨幅 > 18%）
+  4) volNow/volAvg > 3.0 且 close 大幅上行（burstPct > 0.10）
+- CONTINUATION 满足全部：
+  1) close >= EMA20
+  2) EMA20 向上（EMA20_now > EMA20_prev3均值）
+  3) 近 12 根 30m 的区间相对收敛：range12 = (maxHigh12-minLow12)/close < 0.10
+  4) RSI 在 45~70（不极端）
+  5) 近期曾出现趋势段：在过去 48 根内 close 一直大多数时间在 EMA20 上方（例如 48 根里 >= 32 根在 EMA20 上方）
+- PRE_PUMP：非 PARABOLIC 且非 CONTINUATION 时，若满足你的原始结构条件倾向：
+  - squeeze 条件（avgAmpRecent < avgAmpPrev*squeezeRatio 且 rangeRecent<rangeMax）或者 MA restart 接近成立（EMA5>EMA10、EMA10拐头）
+否则归为 PRE_PUMP（但给“弱 Pre-pump”标签，理由 reasons 写明）。
+
+后端输出：
+- regime: "PRE_PUMP" | "CONTINUATION" | "PARABOLIC"
+- regimeReasons[]（解释）
+并把 regime 一并返回给 /api/top-movers、/api/klines、/api/paper/state。
+
+========================
+2) 新 Entry 规则（重点）
+========================
+整体原则：
+- PARABOLIC：禁止开新仓（NO ENTRY）
+- PRE_PUMP：使用原策略（Confirm 黄灯触发开仓），但加“追强禁入过滤”
+- CONTINUATION：不在突破那一刻追，改成“Breakout 后首次回踩确认”再开仓（Continuation Entry）
+
+2.1 全局追强禁入过滤（所有 regime 都适用，特别是 PRE_PUMP）
+开仓前必须通过过滤：
+- RSI <= entryMaxRSI（默认 72）
+- priceDistance20 <= entryMaxDist20（默认 0.08）
+- 若当前触及供给区/前高区（peak zone）则不允许新开仓（你 Exit Plan 里已有 peakHigh 定义，复用）
+- 若最近 2 根出现长上影且量放大（简单定义：upperWick/body > 1.5 且 volNow > volAvg*1.5，连续两根）则禁入
+
+2.2 PRE_PUMP Entry（保留原逻辑，但更稳）
+- 只有在 regime=PRE_PUMP 时才允许。
+- 触发条件：信号达到 Confirm（黄灯）且通过禁入过滤。
+- 入场价：用当前 markPrice
+- 开仓后立即绑定 Exit Plan（TP1/TP2/Runner/Stall）。
+
+2.3 CONTINUATION Entry（新增：回踩确认入场）
+你必须实现一个“等待回踩”的 watch 状态机，而不是立即开仓：
+
+触发进入 watch：
+- regime=CONTINUATION
+- 且出现一次 Confirm（黄灯）或 “趋势续航信号”：
+  - close > EMA10 且 EMA10>EMA20 且 EMA20 向上
+  - 并且 volNow/volAvg > 1.2（略放量）
+进入 watch 后记录：
+- watchStartedAtCandleTime
+- watchExpireBars（默认 12 根 30m = 6小时）
+- watchPeakHigh（用于避免在供给区追）
+
+真正入场需要满足 “回踩确认”：
+- 在 watch 有效期内，出现以下组合（同一根或连续两根）：
+  A) retest：low <= EMA20*(1+retestBand) 且 close >= EMA20
+  B) reclaim：随后一根 close >= EMA10（或 close>=EMA20 且实体阳线）
+  C) volume check：回踩那根 volume < volAvg（缩量）或 reclaim 那根 volume > volAvg*1.2（再放量）
+- 满足后才开仓（markPrice），并写入 reason：
+  “CONTINUATION ENTRY: EMA20 retest held + EMA10 reclaim (+ volume pattern)”
+- watch 过期未触发则取消，不开仓。
+
+注意：
+- 同一 symbol 同一段趋势，只允许一个 watch 同时存在。
+- 若在 watch 期间 regime 变成 PARABOLIC，立即取消 watch（避免追强）。
+
+========================
+3) Exit 规则（沿用 + 小优化）
+========================
+- 继续沿用你之前实现的 Exit Plan：TP1（peak zone）/ TP2（retest+second touch）/ Runner（EMA10 trailing + EMA20 hard exit）/ Stall（站不回 EMA20 连续 N 根提前锁利）。
+- 额外优化：
+  - 若 regime=PARABOLIC 且已持仓：立即将 runner 更激进：
+    - 直接启用 EMA10 跌破即全平（无需下一根确认）或把 runnerConfirmBars 从 1 降为 0（写成 config 可选）
+  - 若出现 Red Overheat：维持你已有 risk-off：直接全平。
+
+========================
+4) Paper Engine 需要新增/修改的状态
+========================
+对每个 symbol 增加：
+- regime（实时）
+- entryMode: "PRE_PUMP_CONFIRM" | "CONTINUATION_RETEST"
+- watchState（仅 continuation 使用）：
+  { active, startedCandleTime, expireCandleTime, retestSeen, retestCandleTime, reclaimSeen }
+
+所有动作必须有去重：
+- 同一根 30m K 线内不重复触发 entry/exit（用 lastActionCandleTime + type）。
+
+========================
+5) UI 改动（必须）
+========================
+Watchlist 表格新增一列：
+- Regime：PRE / CONT / PARA（用短标签即可）
+点击弹窗里也显示：
+- regime + reasons
+Paper Account 页：
+- 持仓表显示 entryMode、当前 regime、以及 entry reason
+- 增加一块 “Active Watches” 列表（显示哪些 symbol 正在等待回踩入场、剩余有效 bars）
+
+========================
+6) 配置项（写入 src/config.js）
+========================
+新增 config.strategy：
+- regime:
+  - paraRSI=78
+  - paraDist20=0.10
+  - paraBurstPct=0.18
+  - paraVolBurst=3.0
+  - contRange12Max=0.10
+  - contMinBarsAboveEma20=32
+  - contLookbackBars=48
+- entryFilter:
+  - entryMaxRSI=72
+  - entryMaxDist20=0.08
+  - wickBodyRatio=1.5
+  - wickVolMultiplier=1.5
+- continuation:
+  - watchExpireBars=12
+  - retestBand=0.003
+  - reclaimVolMultiplier=1.2
+
+并确保这些参数可在 paper.html 简单调整（至少 entryMaxRSI、entryMaxDist20、watchExpireBars）。
+
+========================
+7) 工程要求（必须）
+========================
+- 新增 /src/strategy.js（负责 regime 分类 + continuation watch 判断函数）
+- 修改 /src/paper.js：
+  - 引入 regime 分类
+  - 实现 continuation watch 状态机
+  - 修改开仓逻辑：根据 regime 选择 entryMode；PARABOLIC 禁入
+  - 退出沿用 Exit Plan，并加入“parabolic 更激进 runner”选项
+- 修改 API 返回结构：/api/top-movers、/api/klines、/api/paper/state 都带 regime 信息
+- 修改前端：
+  - /public/app.js / index.html：展示 regime 列
+  - /public/paper.html + /public/paper.js：展示 entryMode、watch 状态
+- 更新 README：
+  - 说明新的三段 regime、两种 entry、为什么禁入 parabolic、如何调参
+
+========================
+8) 最终交付
+========================
+输出所有涉及变更/新增的文件的完整内容（不是片段），保证复制进 Replit 后 `npm start` 可运行。
+必须在日志里能看到：
+- regime 判定与原因
+- continuation watch 的开始/取消/触发入场
+- entry/exit 的 reasons（含数值）
+
+现在开始修改项目并输出全部相关文件内容。
+
+过后也加入新的一篇是要能自由选择数额和杠杠的 paper trading， 分开
