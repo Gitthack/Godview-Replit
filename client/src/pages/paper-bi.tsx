@@ -110,8 +110,9 @@ function StatCard({ title, value, icon: Icon, trend, suffix }: {
 }
 
 function PositionCard({ position }: { position: PaperBiPosition }) {
-  const pnlColor = position.unrealizedPnl >= 0 ? "text-emerald-400" : "text-red-400";
-  const pnlBg = position.unrealizedPnl >= 0 ? "bg-emerald-500/10" : "bg-red-500/10";
+  const unrealizedPnl = position.unrealizedPnl ?? 0;
+  const pnlColor = unrealizedPnl >= 0 ? "text-emerald-400" : "text-red-400";
+  const pnlBg = unrealizedPnl >= 0 ? "bg-emerald-500/10" : "bg-red-500/10";
   const sideColor = position.side === "LONG" ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400";
 
   return (
@@ -124,39 +125,39 @@ function PositionCard({ position }: { position: PaperBiPosition }) {
             <Badge variant="outline" className="text-[10px]">{position.entryMode}</Badge>
           </div>
           <Badge className={`${pnlBg} ${pnlColor} border-0 font-mono text-xs`}>
-            {position.unrealizedPnl >= 0 ? "+" : ""}${position.unrealizedPnl.toFixed(2)}
+            {unrealizedPnl >= 0 ? "+" : ""}${unrealizedPnl.toFixed(2)}
           </Badge>
         </div>
         
         <div className="grid grid-cols-2 gap-2 text-xs">
           <div>
             <span className="text-muted-foreground">Entry: </span>
-            <span className="font-mono">${position.entryPrice.toFixed(6)}</span>
+            <span className="font-mono">${(position.entryPrice ?? 0).toFixed(6)}</span>
           </div>
           <div>
             <span className="text-muted-foreground">Mark: </span>
-            <span className="font-mono">${position.markPrice.toFixed(6)}</span>
+            <span className="font-mono">${(position.markPrice ?? 0).toFixed(6)}</span>
           </div>
           <div>
             <span className="text-muted-foreground">Qty: </span>
-            <span className="font-mono">{position.qtyRemaining.toFixed(4)} / {position.qty.toFixed(4)}</span>
+            <span className="font-mono">{(position.qtyRemaining ?? 0).toFixed(4)} / {(position.qty ?? 0).toFixed(4)}</span>
           </div>
           <div>
             <span className="text-muted-foreground">Notional: </span>
-            <span className="font-mono">${position.notional.toFixed(2)}</span>
+            <span className="font-mono">${(position.notional ?? 0).toFixed(2)}</span>
           </div>
           <div>
             <span className="text-muted-foreground">Margin: </span>
-            <span className="font-mono">${position.marginUsed.toFixed(2)}</span>
+            <span className="font-mono">${(position.marginUsed ?? 0).toFixed(2)}</span>
           </div>
           <div>
             <span className="text-muted-foreground">PnL%: </span>
-            <span className={`font-mono ${pnlColor}`}>{position.unrealizedPnlPercent.toFixed(2)}%</span>
+            <span className={`font-mono ${pnlColor}`}>{(position.unrealizedPnlPercent ?? 0).toFixed(2)}%</span>
           </div>
         </div>
         
         <div className="flex justify-between text-[10px] text-muted-foreground">
-          <span>SL: ${position.stopLossPrice.toFixed(6)}</span>
+          <span>SL: ${(position.stopLossPrice ?? 0).toFixed(6)}</span>
           {position.side === "LONG" && position.peakHigh && (
             <span>Peak: ${position.peakHigh.toFixed(6)}</span>
           )}
@@ -210,10 +211,10 @@ function TradeRow({ trade }: { trade: PaperBiTrade }) {
       </div>
       <div className="flex items-center justify-between text-xs">
         <div className="flex gap-3 flex-wrap">
-          <span className="text-muted-foreground">Price: <span className="font-mono text-foreground">${trade.price.toFixed(6)}</span></span>
-          <span className="text-muted-foreground">Qty: <span className="font-mono text-foreground">{trade.qty.toFixed(4)}</span></span>
-          <span className="text-muted-foreground">Value: <span className="font-mono text-foreground">${trade.notional.toFixed(2)}</span></span>
-          <span className="text-muted-foreground">Fee: <span className="font-mono text-foreground">-${trade.fee.toFixed(4)}</span></span>
+          <span className="text-muted-foreground">Price: <span className="font-mono text-foreground">${(trade.price ?? 0).toFixed(6)}</span></span>
+          <span className="text-muted-foreground">Qty: <span className="font-mono text-foreground">{(trade.qty ?? 0).toFixed(4)}</span></span>
+          <span className="text-muted-foreground">Value: <span className="font-mono text-foreground">${(trade.notional ?? 0).toFixed(2)}</span></span>
+          <span className="text-muted-foreground">Fee: <span className="font-mono text-foreground">-${(trade.fee ?? 0).toFixed(4)}</span></span>
         </div>
         <div className="text-xs text-muted-foreground">
           {new Date(trade.timestamp).toLocaleString()}
@@ -351,31 +352,31 @@ export default function PaperBi() {
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
         <StatCard 
           title="Equity" 
-          value={`$${state?.equity.toFixed(2) || "0.00"}`}
+          value={`$${(state?.equity ?? 0).toFixed(2)}`}
           icon={DollarSign}
           trend={equityTrend}
         />
         <StatCard 
           title="Cash" 
-          value={`$${state?.cash.toFixed(2) || "0.00"}`}
+          value={`$${(state?.cash ?? 0).toFixed(2)}`}
           icon={DollarSign}
           trend="neutral"
         />
         <StatCard 
           title="Unrealized P&L" 
-          value={`$${state?.unrealizedPnl.toFixed(2) || "0.00"}`}
+          value={`$${(state?.unrealizedPnl ?? 0).toFixed(2)}`}
           icon={state?.unrealizedPnl && state.unrealizedPnl >= 0 ? TrendingUp : TrendingDown}
           trend={state?.unrealizedPnl && state.unrealizedPnl >= 0 ? "up" : "down"}
         />
         <StatCard 
           title="Realized P&L" 
-          value={`$${state?.realizedPnl.toFixed(2) || "0.00"}`}
+          value={`$${(state?.realizedPnl ?? 0).toFixed(2)}`}
           icon={state?.realizedPnl && state.realizedPnl >= 0 ? TrendingUp : TrendingDown}
           trend={pnlTrend}
         />
         <StatCard 
           title="Total Fees" 
-          value={`$${state?.totalFees.toFixed(2) || "0.00"}`}
+          value={`$${(state?.totalFees ?? 0).toFixed(2)}`}
           icon={Percent}
           trend="neutral"
         />
