@@ -454,6 +454,16 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/paper-ready/settings", async (req, res) => {
+    try {
+      const settings = await paperReadyEngine.updateSettings(req.body);
+      res.json({ success: true, settings });
+    } catch (err) {
+      console.error("Error updating paper-ready settings:", err);
+      res.status(500).json({ error: "Failed to update settings" });
+    }
+  });
+
   app.get("/api/paper-bi/state", (_req, res) => {
     try {
       const state = paperBiEngine.getState();
@@ -496,6 +506,16 @@ export async function registerRoutes(
     } catch (err) {
       console.error("Error closing all paper-bi positions:", err);
       res.status(500).json({ error: "Failed to close all positions" });
+    }
+  });
+
+  app.post("/api/paper-bi/settings", async (req, res) => {
+    try {
+      const settings = await paperBiEngine.updateSettings(req.body);
+      res.json({ success: true, settings });
+    } catch (err) {
+      console.error("Error updating paper-bi settings:", err);
+      res.status(500).json({ error: "Failed to update settings" });
     }
   });
 

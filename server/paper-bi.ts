@@ -95,15 +95,26 @@ function calculateRSI(closes: number[], period: number = 14): number {
   return 100 - 100 / (1 + rs);
 }
 
+interface PaperBiSettings {
+  initialCapital: number;
+  marginPerTrade: number;
+  leverage: number;
+  maxPositions: number;
+  stopLossPct: number;
+}
+
 class PaperBiEngine {
-  private static readonly INITIAL_CAPITAL = 1000;
-  private static readonly MARGIN_PER_TRADE = 500;
-  private static readonly LEVERAGE = 15;
-  private static readonly MAX_POSITIONS = 1;
-  private static readonly STOP_LOSS_PCT = 0.03;
   private static readonly FEE_RATE = 0.0004;
   private static readonly COOLDOWN_MS = 60000;
+  private static readonly DEFAULT_SETTINGS: PaperBiSettings = {
+    initialCapital: 1000,
+    marginPerTrade: 500,
+    leverage: 15,
+    maxPositions: 1,
+    stopLossPct: 0.03,
+  };
 
+  private settings: PaperBiSettings;
   private cash: number;
   private realizedPnl: number = 0;
   private totalFees: number = 0;
@@ -123,7 +134,8 @@ class PaperBiEngine {
   private saveDebounce: NodeJS.Timeout | null = null;
 
   constructor() {
-    this.cash = PaperBiEngine.INITIAL_CAPITAL;
+    this.settings = { ...PaperBiEngine.DEFAULT_SETTINGS };
+    this.cash = this.settings.initialCapital;
   }
 
   async initialize(): Promise<void> {
@@ -445,8 +457,8 @@ class PaperBiEngine {
     await this.processShortS2Watch(symbol, klines, markPrice, regime);
 
     if (this.positions.has(symbol)) return;
-    if (this.positions.size >= PaperBiEngine.MAX_POSITIONS) return;
-    if (this.cash < PaperBiEngine.MARGIN_PER_TRADE) {
+    if (this.positions.size >= this.settings.maxPositions) return;
+    if (this.cash < this.settings.marginPerTrade) {
       return;
     }
     if (!this.canTrigger(symbol, klines)) return;
@@ -553,7 +565,7 @@ class PaperBiEngine {
     // In TREND_UP, S1 is still allowed but S2 is not
 
     // Already have position or max reached
-    if (this.positions.has(symbol) || this.positions.size >= PaperBiEngine.MAX_POSITIONS) {
+    if (this.positions.has(symbol) || this.positions.size >= this.settings.maxPositions) {
       this.shortS1Watches.delete(symbol);
       return;
     }
@@ -614,7 +626,7 @@ class PaperBiEngine {
     }
 
     // Already have position or max reached
-    if (this.positions.has(symbol) || this.positions.size >= PaperBiEngine.MAX_POSITIONS) {
+    if (this.positions.has(symbol) || this.positions.size >= this.settings.maxPositions) {
       this.shortS2Watches.delete(symbol);
       return;
     }
@@ -659,8 +671,8 @@ class PaperBiEngine {
     ind: NonNullable<ReturnType<typeof this.calculateIndicators>>,
     structureStop: number
   ): Promise<void> {
-    const margin = PaperBiEngine.MARGIN_PER_TRADE;
-    const notional = margin * PaperBiEngine.LEVERAGE;
+    const margin = this.settings.marginPerTrade;
+    const notional = margin * this.settings.leverage;
 
     const { price: entryPrice, slippagePct } = await getExecutionPrice(symbol, "SELL", notional, markPrice);
 
@@ -680,7 +692,7 @@ class PaperBiEngine {
       qty,
       qtyRemaining: qty,
       notional,
-      leverage: PaperBiEngine.LEVERAGE,
+      leverage: this.settings.leverage,
       marginUsed: margin,
       unrealizedPnl: 0,
       unrealizedPnlPercent: 0,
@@ -739,8 +751,8 @@ class PaperBiEngine {
   ): Promise<void> {
     if (!ind) return;
 
-    const margin = PaperBiEngine.MARGIN_PER_TRADE;
-    const notional = margin * PaperBiEngine.LEVERAGE;
+    const margin = this.settings.marginPerTrade;
+    const notional = margin * this.settings.leverage;
 
     const orderSide = side === "LONG" ? "BUY" : "SELL";
     const { price: entryPrice, slippagePct } = await getExecutionPrice(symbol, orderSide, notional, markPrice);
@@ -753,8 +765,8 @@ class PaperBiEngine {
     this.tradeCounter++;
 
     const slPrice = side === "LONG"
-      ? entryPrice * (1 - PaperBiEngine.STOP_LOSS_PCT)
-      : entryPrice * (1 + PaperBiEngine.STOP_LOSS_PCT);
+      ? entryPrice * (1 - this.settings.stopLossPct)
+      : entryPrice * (1 + this.settings.stopLossPct);
 
     const position: PaperBiPosition = {
       id: `bi-pos-${this.tradeCounter}`,
@@ -765,7 +777,7 @@ class PaperBiEngine {
       qty,
       qtyRemaining: qty,
       notional,
-      leverage: PaperBiEngine.LEVERAGE,
+      leverage: this.settings.leverage,
       marginUsed: margin,
       unrealizedPnl: 0,
       unrealizedPnlPercent: 0,
@@ -1049,7 +1061,7 @@ class PaperBiEngine {
   }
 
   async reset(): Promise<void> {
-    this.cash = PaperBiEngine.INITIAL_CAPITAL;
+    this.cash = this.settings.initialCapital;
     this.realizedPnl = 0;
     this.totalFees = 0;
     this.positions.clear();
@@ -1075,6 +1087,24 @@ class PaperBiEngine {
     } catch (error) {
       console.error("[PAPER_BI] Failed to reset:", error);
     }
+  }
+
+  async updateSettings(newSettings: Partial<PaperBiSettings>): Promise<PaperBiSettings> {
+    const oldCapital = this.settings.initialCapital;
+    
+    if (newSettings.initialCapital !== undefined) this.settings.initialCapital = newSettings.initialCapital;
+    if (newSettings.marginPerTrade !== undefined) this.settings.marginPerTrade = newSettings.marginPerTrade;
+    if (newSettings.leverage !== undefined) this.settings.leverage = newSettings.leverage;
+    if (newSettings.maxPositions !== undefined) this.settings.maxPositions = newSettings.maxPositions;
+    if (newSettings.stopLossPct !== undefined) this.settings.stopLossPct = newSettings.stopLossPct;
+
+    // If capital changed, reset the account
+    if (newSettings.initialCapital !== undefined && newSettings.initialCapital !== oldCapital) {
+      await this.reset();
+    }
+
+    console.log(`[PAPER_BI] Settings updated:`, this.settings);
+    return this.settings;
   }
 
   togglePause(): boolean {
@@ -1115,11 +1145,11 @@ class PaperBiEngine {
       winningTrades: this.winningTrades,
       regimes: regimesObj,
       params: {
-        initialCapital: PaperBiEngine.INITIAL_CAPITAL,
-        marginPerTrade: PaperBiEngine.MARGIN_PER_TRADE,
-        leverage: PaperBiEngine.LEVERAGE,
-        maxPositions: PaperBiEngine.MAX_POSITIONS,
-        stopLossPct: PaperBiEngine.STOP_LOSS_PCT,
+        initialCapital: this.settings.initialCapital,
+        marginPerTrade: this.settings.marginPerTrade,
+        leverage: this.settings.leverage,
+        maxPositions: this.settings.maxPositions,
+        stopLossPct: this.settings.stopLossPct,
       },
     };
   }

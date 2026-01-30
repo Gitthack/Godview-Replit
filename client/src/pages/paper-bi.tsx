@@ -1,9 +1,13 @@
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { 
@@ -17,7 +21,8 @@ import {
   RotateCcw, 
   XCircle,
   AlertTriangle,
-  ArrowUpDown
+  ArrowUpDown,
+  Settings
 } from "lucide-react";
 
 interface PaperBiPosition {
@@ -77,6 +82,7 @@ interface PaperBiState {
     marginPerTrade: number;
     leverage: number;
     maxPositions: number;
+    stopLossPct: number;
   };
 }
 
@@ -237,17 +243,38 @@ function RegimeBadge({ regime }: { regime: string }) {
 
 export default function PaperBi() {
   const { toast } = useToast();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsForm, setSettingsForm] = useState({
+    initialCapital: 1000,
+    marginPerTrade: 500,
+    leverage: 15,
+    maxPositions: 1,
+    stopLossPct: 0.02,
+  });
 
   const { data: state, isLoading } = useQuery<PaperBiState>({
     queryKey: ["/api/paper-bi/state"],
     refetchInterval: 3000,
   });
 
+  const settingsMutation = useMutation({
+    mutationFn: (settings: Partial<typeof settingsForm>) => 
+      apiRequest("POST", "/api/paper-bi/settings", settings),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/paper-bi/state"] });
+      toast({ title: "Settings updated", description: "Paper Bi settings have been saved" });
+      setSettingsOpen(false);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Failed to update settings", description: err.message, variant: "destructive" });
+    },
+  });
+
   const resetMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/paper-bi/reset"),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/paper-bi/state"] });
-      toast({ title: "Account reset", description: "Paper Bi account reset to $1,000" });
+      toast({ title: "Account reset", description: `Paper Bi account reset to $${state?.params?.initialCapital || 1000}` });
     },
     onError: (err: Error) => {
       toast({ title: "Failed to reset", description: err.message, variant: "destructive" });
@@ -363,8 +390,110 @@ export default function PaperBi() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-lg">Strategy Parameters</CardTitle>
-          <CardDescription>Bi-directional trading with regime detection</CardDescription>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="text-lg">Strategy Parameters</CardTitle>
+              <CardDescription>Bi-directional trading with regime detection</CardDescription>
+            </div>
+            <Dialog open={settingsOpen} onOpenChange={(open) => {
+              setSettingsOpen(open);
+              if (open && state?.params) {
+                setSettingsForm({
+                  initialCapital: state.params.initialCapital,
+                  marginPerTrade: state.params.marginPerTrade,
+                  leverage: state.params.leverage,
+                  maxPositions: state.params.maxPositions,
+                  stopLossPct: state.params.stopLossPct,
+                });
+              }
+            }}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="button-bi-settings">
+                  <Settings className="w-4 h-4 mr-1" />
+                  Settings
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Paper Bi Settings</DialogTitle>
+                  <DialogDescription>
+                    Adjust trading parameters. Changing capital will reset your account.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="biInitialCapital">Initial Capital ($)</Label>
+                      <Input
+                        id="biInitialCapital"
+                        type="number"
+                        value={settingsForm.initialCapital}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, initialCapital: Number(e.target.value) }))}
+                        data-testid="input-bi-initial-capital"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="biMarginPerTrade">Margin Per Trade ($)</Label>
+                      <Input
+                        id="biMarginPerTrade"
+                        type="number"
+                        value={settingsForm.marginPerTrade}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, marginPerTrade: Number(e.target.value) }))}
+                        data-testid="input-bi-margin-per-trade"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="biLeverage">Leverage</Label>
+                      <Input
+                        id="biLeverage"
+                        type="number"
+                        value={settingsForm.leverage}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, leverage: Number(e.target.value) }))}
+                        data-testid="input-bi-leverage"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="biMaxPositions">Max Positions</Label>
+                      <Input
+                        id="biMaxPositions"
+                        type="number"
+                        value={settingsForm.maxPositions}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, maxPositions: Number(e.target.value) }))}
+                        data-testid="input-bi-max-positions"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="biStopLossPct">Stop Loss (%)</Label>
+                      <Input
+                        id="biStopLossPct"
+                        type="number"
+                        step="0.1"
+                        value={(settingsForm.stopLossPct * 100).toFixed(1)}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, stopLossPct: Number(e.target.value) / 100 }))}
+                        data-testid="input-bi-sl-pct"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setSettingsOpen(false)} data-testid="button-bi-cancel-settings">
+                    Cancel
+                  </Button>
+                  <Button 
+                    onClick={() => settingsMutation.mutate(settingsForm)}
+                    disabled={settingsMutation.isPending}
+                    data-testid="button-bi-save-settings"
+                  >
+                    Save Settings
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
@@ -378,7 +507,7 @@ export default function PaperBi() {
             </div>
             <div className="p-3 rounded-md bg-muted/50">
               <div className="text-muted-foreground text-xs">Leverage</div>
-              <div className="font-mono font-bold">{state?.params?.leverage || 20}x</div>
+              <div className="font-mono font-bold">{state?.params?.leverage || 15}x</div>
             </div>
             <div className="p-3 rounded-md bg-muted/50">
               <div className="text-muted-foreground text-xs">Max Positions</div>

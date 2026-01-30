@@ -30,15 +30,27 @@ function calculateEMA(closes: number[], period: number): number {
   return ema;
 }
 
-class PaperReadyEngine {
-  private static readonly INITIAL_CAPITAL = 1000;
-  private static readonly CAPITAL_PER_TRADE = 500;
-  private static readonly LEVERAGE = 20;
-  private static readonly MAX_POSITIONS = 1;
-  private static readonly SL_PCT = 0.025;
-  private static readonly TP_PCT = 0.06;
-  private static readonly FEE_RATE = 0.0004;
+interface PaperReadySettings {
+  initialCapital: number;
+  capitalPerTrade: number;
+  leverage: number;
+  maxPositions: number;
+  slPct: number;
+  tpPct: number;
+}
 
+class PaperReadyEngine {
+  private static readonly FEE_RATE = 0.0004;
+  private static readonly DEFAULT_SETTINGS: PaperReadySettings = {
+    initialCapital: 1000,
+    capitalPerTrade: 500,
+    leverage: 20,
+    maxPositions: 1,
+    slPct: 0.025,
+    tpPct: 0.06,
+  };
+
+  private settings: PaperReadySettings;
   private cash: number;
   private realizedPnl: number = 0;
   private positions: Map<string, PaperReadyPosition> = new Map();
@@ -54,7 +66,8 @@ class PaperReadyEngine {
   private totalFees: number = 0;
 
   constructor() {
-    this.cash = PaperReadyEngine.INITIAL_CAPITAL;
+    this.settings = { ...PaperReadyEngine.DEFAULT_SETTINGS };
+    this.cash = this.settings.initialCapital;
   }
 
   async initialize(): Promise<void> {
@@ -256,13 +269,13 @@ class PaperReadyEngine {
       return;
     }
 
-    if (this.cash < PaperReadyEngine.CAPITAL_PER_TRADE) {
-      console.log(`[PAPER_READY] SKIP ${symbol}: insufficient cash ($${this.cash.toFixed(2)} < $${PaperReadyEngine.CAPITAL_PER_TRADE})`);
+    if (this.cash < this.settings.capitalPerTrade) {
+      console.log(`[PAPER_READY] SKIP ${symbol}: insufficient cash ($${this.cash.toFixed(2)} < $${this.settings.capitalPerTrade})`);
       return;
     }
 
-    if (this.positions.size >= PaperReadyEngine.MAX_POSITIONS) {
-      console.log(`[PAPER_READY] SKIP ${symbol}: max positions reached (${PaperReadyEngine.MAX_POSITIONS})`);
+    if (this.positions.size >= this.settings.maxPositions) {
+      console.log(`[PAPER_READY] SKIP ${symbol}: max positions reached (${this.settings.maxPositions})`);
       return;
     }
 
@@ -271,16 +284,16 @@ class PaperReadyEngine {
   }
 
   private async openPosition(symbol: string, markPrice: number): Promise<void> {
-    const marginUsed = PaperReadyEngine.CAPITAL_PER_TRADE;
-    const notional = marginUsed * PaperReadyEngine.LEVERAGE;
+    const marginUsed = this.settings.capitalPerTrade;
+    const notional = marginUsed * this.settings.leverage;
 
     const { price: entryPrice, slippagePct } = await getExecutionPrice(symbol, "BUY", notional, markPrice);
     
     const qty = notional / entryPrice;
     const fee = notional * PaperReadyEngine.FEE_RATE;
 
-    const stopLossPrice = entryPrice * (1 - PaperReadyEngine.SL_PCT);
-    const takeProfitPrice = entryPrice * (1 + PaperReadyEngine.TP_PCT);
+    const stopLossPrice = entryPrice * (1 - this.settings.slPct);
+    const takeProfitPrice = entryPrice * (1 + this.settings.tpPct);
 
     this.tradeCounter++;
     const positionId = `ready-pos-${this.tradeCounter}`;
@@ -294,7 +307,7 @@ class PaperReadyEngine {
       markPrice: entryPrice,
       qty,
       notional,
-      leverage: PaperReadyEngine.LEVERAGE,
+      leverage: this.settings.leverage,
       marginUsed,
       unrealizedPnl: 0,
       unrealizedPnlPercent: 0,
@@ -318,7 +331,7 @@ class PaperReadyEngine {
       notional,
       fee,
       pnl: null,
-      reason: `Ready signal | Margin: $${marginUsed} | Lev: ${PaperReadyEngine.LEVERAGE}x | Slippage: ${slippagePct.toFixed(3)}%`,
+      reason: `Ready signal | Margin: $${marginUsed} | Lev: ${this.settings.leverage}x | Slippage: ${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
@@ -431,7 +444,7 @@ class PaperReadyEngine {
   }
 
   async reset(): Promise<void> {
-    this.cash = PaperReadyEngine.INITIAL_CAPITAL;
+    this.cash = this.settings.initialCapital;
     this.realizedPnl = 0;
     this.positions.clear();
     this.trades = [];
@@ -450,6 +463,26 @@ class PaperReadyEngine {
     } catch (error) {
       console.error("[PAPER_READY] Failed to clear database on reset:", error);
     }
+  }
+
+  async updateSettings(newSettings: Partial<PaperReadySettings>): Promise<PaperReadySettings> {
+    const oldCapital = this.settings.initialCapital;
+    
+    if (newSettings.initialCapital !== undefined) this.settings.initialCapital = newSettings.initialCapital;
+    if (newSettings.capitalPerTrade !== undefined) this.settings.capitalPerTrade = newSettings.capitalPerTrade;
+    if (newSettings.leverage !== undefined) this.settings.leverage = newSettings.leverage;
+    if (newSettings.maxPositions !== undefined) this.settings.maxPositions = newSettings.maxPositions;
+    // Convert percentage inputs (2.5, 6) to fractions (0.025, 0.06)
+    if (newSettings.slPct !== undefined) this.settings.slPct = newSettings.slPct / 100;
+    if (newSettings.tpPct !== undefined) this.settings.tpPct = newSettings.tpPct / 100;
+
+    // If capital changed, reset the account
+    if (newSettings.initialCapital !== undefined && newSettings.initialCapital !== oldCapital) {
+      await this.reset();
+    }
+
+    console.log(`[PAPER_READY] Settings updated:`, this.settings);
+    return this.settings;
   }
 
   async togglePause(): Promise<boolean> {
@@ -491,12 +524,12 @@ class PaperReadyEngine {
       totalTrades: this.totalClosedTrades,
       winningTrades: this.winningTrades,
       params: {
-        initialCapital: PaperReadyEngine.INITIAL_CAPITAL,
-        capitalPerTrade: PaperReadyEngine.CAPITAL_PER_TRADE,
-        leverage: PaperReadyEngine.LEVERAGE,
-        maxPositions: PaperReadyEngine.MAX_POSITIONS,
-        slPct: PaperReadyEngine.SL_PCT * 100,
-        tpPct: PaperReadyEngine.TP_PCT * 100,
+        initialCapital: this.settings.initialCapital,
+        capitalPerTrade: this.settings.capitalPerTrade,
+        leverage: this.settings.leverage,
+        maxPositions: this.settings.maxPositions,
+        slPct: this.settings.slPct * 100,
+        tpPct: this.settings.tpPct * 100,
       },
     };
   }

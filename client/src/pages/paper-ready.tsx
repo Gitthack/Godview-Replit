@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { 
@@ -16,7 +20,8 @@ import {
   RotateCcw, 
   XCircle,
   AlertTriangle,
-  Zap
+  Zap,
+  Settings
 } from "lucide-react";
 import type { PaperReadyState, PaperReadyPosition, PaperReadyTrade } from "@shared/schema";
 
@@ -156,17 +161,39 @@ function TradeRow({ trade }: { trade: PaperReadyTrade }) {
 
 export default function PaperReady() {
   const { toast } = useToast();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsForm, setSettingsForm] = useState({
+    initialCapital: 1000,
+    capitalPerTrade: 500,
+    leverage: 20,
+    maxPositions: 1,
+    slPct: 2.5,
+    tpPct: 6,
+  });
 
   const { data: state, isLoading } = useQuery<PaperReadyState>({
     queryKey: ["/api/paper-ready/state"],
     refetchInterval: 3000,
   });
 
+  const settingsMutation = useMutation({
+    mutationFn: (settings: Partial<typeof settingsForm>) => 
+      apiRequest("POST", "/api/paper-ready/settings", settings),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/paper-ready/state"] });
+      toast({ title: "Settings updated", description: "Paper Ready settings have been saved" });
+      setSettingsOpen(false);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Failed to update settings", description: err.message, variant: "destructive" });
+    },
+  });
+
   const resetMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/paper-ready/reset"),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/paper-ready/state"] });
-      toast({ title: "Account reset", description: "Paper Ready account reset to $1,000" });
+      toast({ title: "Account reset", description: `Paper Ready account reset to $${state?.params?.initialCapital || 1000}` });
     },
     onError: (err: Error) => {
       toast({ title: "Failed to reset", description: err.message, variant: "destructive" });
@@ -280,8 +307,122 @@ export default function PaperReady() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-lg">Fixed Strategy Parameters</CardTitle>
-          <CardDescription>These parameters cannot be changed</CardDescription>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="text-lg">Strategy Parameters</CardTitle>
+              <CardDescription>Click Settings to adjust trading parameters</CardDescription>
+            </div>
+            <Dialog open={settingsOpen} onOpenChange={(open) => {
+              setSettingsOpen(open);
+              if (open && state?.params) {
+                setSettingsForm({
+                  initialCapital: state.params.initialCapital,
+                  capitalPerTrade: state.params.capitalPerTrade,
+                  leverage: state.params.leverage,
+                  maxPositions: state.params.maxPositions,
+                  slPct: state.params.slPct,
+                  tpPct: state.params.tpPct,
+                });
+              }
+            }}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="button-settings">
+                  <Settings className="w-4 h-4 mr-1" />
+                  Settings
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Paper Ready Settings</DialogTitle>
+                  <DialogDescription>
+                    Adjust trading parameters. Changing capital will reset your account.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="initialCapital">Initial Capital ($)</Label>
+                      <Input
+                        id="initialCapital"
+                        type="number"
+                        value={settingsForm.initialCapital}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, initialCapital: Number(e.target.value) }))}
+                        data-testid="input-initial-capital"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="capitalPerTrade">Capital Per Trade ($)</Label>
+                      <Input
+                        id="capitalPerTrade"
+                        type="number"
+                        value={settingsForm.capitalPerTrade}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, capitalPerTrade: Number(e.target.value) }))}
+                        data-testid="input-capital-per-trade"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="leverage">Leverage</Label>
+                      <Input
+                        id="leverage"
+                        type="number"
+                        value={settingsForm.leverage}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, leverage: Number(e.target.value) }))}
+                        data-testid="input-leverage"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="maxPositions">Max Positions</Label>
+                      <Input
+                        id="maxPositions"
+                        type="number"
+                        value={settingsForm.maxPositions}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, maxPositions: Number(e.target.value) }))}
+                        data-testid="input-max-positions"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="slPct">Stop Loss (%)</Label>
+                      <Input
+                        id="slPct"
+                        type="number"
+                        step="0.1"
+                        value={settingsForm.slPct}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, slPct: Number(e.target.value) }))}
+                        data-testid="input-sl-pct"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="tpPct">Take Profit (%)</Label>
+                      <Input
+                        id="tpPct"
+                        type="number"
+                        step="0.1"
+                        value={settingsForm.tpPct}
+                        onChange={(e) => setSettingsForm(prev => ({ ...prev, tpPct: Number(e.target.value) }))}
+                        data-testid="input-tp-pct"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setSettingsOpen(false)} data-testid="button-cancel-settings">
+                    Cancel
+                  </Button>
+                  <Button 
+                    onClick={() => settingsMutation.mutate(settingsForm)}
+                    disabled={settingsMutation.isPending}
+                    data-testid="button-save-settings"
+                  >
+                    Save Settings
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-sm">
@@ -299,7 +440,7 @@ export default function PaperReady() {
             </div>
             <div className="p-3 rounded-md bg-muted/50">
               <div className="text-muted-foreground text-xs">Max Positions</div>
-              <div className="font-mono font-bold">{state?.params?.maxPositions || 2}</div>
+              <div className="font-mono font-bold">{state?.params?.maxPositions || 1}</div>
             </div>
             <div className="p-3 rounded-md bg-muted/50">
               <div className="text-muted-foreground text-xs">Stop Loss</div>
