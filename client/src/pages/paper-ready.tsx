@@ -2,7 +2,6 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -356,18 +355,18 @@ export default function PaperReady() {
           <div className="flex items-center gap-2">
             <Activity className="w-5 h-5 text-primary" />
             <CardTitle className="text-lg">Open Positions</CardTitle>
-            <Badge variant="outline">{state?.positions?.length || 0} / {state?.params?.maxPositions || 2}</Badge>
+            <Badge variant="outline">{state?.positions?.length || 0} / {state?.params?.maxPositions || 1}</Badge>
           </div>
         </CardHeader>
         <CardContent className="p-0">
           {state?.positions && state.positions.length > 0 ? (
-            <ScrollArea className="h-[300px]">
+            <div className="max-h-[300px] overflow-y-auto">
               <div className="p-4 space-y-3">
                 {state.positions.map((position, index) => (
                   <PositionCard key={`pos-${position.id}-${index}`} position={position} />
                 ))}
               </div>
-            </ScrollArea>
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-8 px-4 text-muted-foreground">
               <Activity className="w-8 h-8 mb-2" />
@@ -385,13 +384,13 @@ export default function PaperReady() {
         </CardHeader>
         <CardContent className="p-0">
           {state?.trades && state.trades.length > 0 ? (
-            <ScrollArea className="h-[350px]">
+            <div className="max-h-[350px] overflow-y-auto">
               <div className="pr-4">
                 {state.trades.map((trade, index) => (
                   <TradeRow key={`trade-${trade.id}-${index}`} trade={trade} />
                 ))}
               </div>
-            </ScrollArea>
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
               <Activity className="w-8 h-8 mb-2" />
