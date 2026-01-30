@@ -34,7 +34,7 @@ class PaperReadyEngine {
   private static readonly INITIAL_CAPITAL = 1000;
   private static readonly CAPITAL_PER_TRADE = 500;
   private static readonly LEVERAGE = 20;
-  private static readonly MAX_POSITIONS = 2;
+  private static readonly MAX_POSITIONS = 1;
   private static readonly SL_PCT = 0.025;
   private static readonly TP_PCT = 0.06;
   private static readonly FEE_RATE = 0.0004;
