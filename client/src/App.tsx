@@ -8,6 +8,7 @@ import Watchlist from "@/pages/watchlist";
 import PaperAccount from "@/pages/paper-account";
 import PaperReady from "@/pages/paper-ready";
 import PaperBi from "@/pages/paper-bi";
+import ShortLab from "@/pages/short-lab";
 import Weekly from "@/pages/weekly";
 import NotFound from "@/pages/not-found";
 
@@ -18,6 +19,7 @@ function Router() {
       <Route path="/paper" component={PaperAccount} />
       <Route path="/paper-ready" component={PaperReady} />
       <Route path="/paper-bi" component={PaperBi} />
+      <Route path="/short-lab" component={ShortLab} />
       <Route path="/weekly" component={Weekly} />
       <Route component={NotFound} />
     </Switch>
