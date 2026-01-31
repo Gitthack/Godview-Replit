@@ -1,0 +1,144 @@
+你是资深全栈 + 量化工程师。请在我现有 Replit 项目中改造页面 /paper_bi.html，把它从 “Auto Long+Short (20x)” 改成一个“Short-Only Auto + 可调资金/杠杆”的模拟交易看板。所有交易必须为模拟（paper trading only），绝对不触发真实下单。
+
+目标：保留原项目的 watchlist / kline 弹窗 / 数据拉取框架，新增一个独立的 SHORT 专用模拟账户 + 可调参数面板。该页面专门做空，并允许我随时调整 initial capital、单笔仓位资金、杠杆、最大持仓数、手续费、以及是否开启某些 short setup。
+
+========================
+A) 页面与定位（必须）
+========================
+1) 页面名称与路径
+- 页面名：Short Lab (Paper)
+- 路径保持：/paper_bi.html（但 UI 标题与导航文字要改为 Short Lab (Paper)）
+- 前端文件仍用：/public/paper_bi.html + /public/paper_bi.js（可以重命名但不强制）
+
+2) 独立账户
+- 使用独立 paper state，与 /paper.html、/paper_ready.html 完全分离
+- 存储文件：/data/paper_shortlab.json（不要再用 paper_bi.json）
+- server 启动加载，变化时节流写入（3秒）
+
+========================
+B) Short Lab 可调参数面板（核心）
+========================
+在 /paper_bi.html 顶部增加 “Strategy & Risk Panel”，允许我实时修改并保存：
+
+可调参数（都要有 UI 控件 + 后端保存）
+- initialEquityUSDT（默认 1000，可改，支持 Reset 重新按该数值初始化）
+- marginPerTradeUSDT（默认 500，可改，最小 10）
+- leverage（默认 20，可改 1~50）
+- maxOpenPositions（默认 1，可改 1~5）
+- feeRate（默认 0.0004，可改）
+- slMode：STRUCTURE / FIXED_PCT（默认 STRUCTURE）
+- stopLossPct（仅 FIXED_PCT 生效，默认 0.03）
+- cooldownMs（默认 60000）
+- 禁止追跌阈值：
+  - maxDownDist20Entry（默认 -0.08）
+  - maxDownDist20S1（默认 -0.06）
+- 启用开关：
+  - enableS1 (Peak Double-Tap Rejection) 默认 ON
+  - enableS2 (Breakdown Retest Fail) 默认 ON
+  - enableTimeStop 默认 ON
+
+交互要求
+- “Save Settings” 按钮：保存到后端并持久化
+- “Reset Account” 按钮：按当前 initialEquity 重新初始化账户（清空仓位与日志）
+- “Pause/Resume Auto” 按钮：暂停/恢复自动开仓（退出逻辑仍运行，避免死扛）
+
+========================
+C) Short-Only 交易逻辑（必须：使用优化版 short）
+========================
+统一：30m K线；成交价 markPrice；只做空，不做多。
+
+全局禁入（任何 entry 之前都要检查）
+- 同一 symbol 已有仓位 -> 禁止
+- 当前持仓数 >= maxOpenPositions -> 禁止
+- 冷却：同一 symbol cooldownMs 内只触发一次；同一根 30m K 线只触发一次
+- 禁止追跌：priceDistance20 < maxDownDist20Entry 或 RSI < 28 -> 禁止
+- 在 PARABOLIC_DOWN（RSI<=22 或 priceDistance20<=-0.10 或 burstPct3<=-0.18） -> 禁止新开空
+
+Setup S1：Double-Tap Peak Rejection（供给区二次失败开空）
+- 参数：peakLookback=96, peakZoneBuffer 默认 0.006, rejectWickBody 默认 1.5, rsiRejectLevel 默认 60
+- 条件：
+  1) 触及 peak zone：high >= peakHigh*(1-peakZoneBuffer)
+  2) 拒绝K：upperWick/body >= rejectWickBody 且 close 在K线下方（close <= open 或 closePosition<=0.35）
+  3) 下一根确认：nextClose < EMA10（可选更严格：nextClose < EMA20）
+  4) RSI 从高位回落并下穿 rsiRejectLevel（或检测 RSI 顶背离）
+  5) 禁止追跌：priceDistance20 >= maxDownDist20S1
+- 入场：满足 1+2 后进入 watch（有效 6 根），等 3+4 成立才开空
+- reason 必须写明：peakHigh、wick/body、RSI、EMA10/EMA20、priceDist20、volNow/volAvg20
+
+Setup S2：Breakdown -> Retest Fail（跌破20回抽失败开空）
+- 参数：shortRetestBand=0.002
+- 条件：
+  1) breakdown：close < EMA20 且 volNow/volAvg20 >= 1.2
+  2) 1~6 根内回抽：high >= EMA20*(1-shortRetestBand)
+  3) 回抽失败：retestClose < EMA20 且 retestClose < EMA10
+  4) EMA20 斜率转负：EMA20_now < mean(EMA20_prev1..prev3)
+  5) 禁止追跌：RSI>=28 且 priceDistance20>=maxDownDist20Entry
+- 入场：在回抽失败K线收盘后开空
+
+下单参数（来自设置）
+- marginUsed = marginPerTradeUSDT
+- leverage = leverage（可调）
+- notional = marginUsed * leverage
+- 若 cash < marginUsed：SKIP_INSUFFICIENT_CASH + 写 log
+- 手续费：feeRate 每边（开/平各扣一次）
+- qty = notional / entryPrice（USDT-M 简化）
+
+========================
+D) Exit（短单更快落袋 + 可配置）
+========================
+默认结构化退出（STRUCTURE）：
+- demandLow = 最近 demandLookback=96 的最低 low
+- demandZoneBuffer=0.006
+- TP1：触及 EMA20 或 demand zone（二者先到） -> 平 50%
+- TP2：触及 demand zone -> 再平 30%
+- Runner：余下 20%
+  - 条件：close < EMA10
+  - 若 close > EMA10 且下一根仍 > EMA10 -> 全平
+  - 若 close > EMA20 -> 直接全平
+- Time Stop（若 enableTimeStop）：开仓后 timeStopBars=12 根仍未触发 TP1 -> 全平或至少减仓 50%
+- 止损：
+  - slMode=STRUCTURE：
+    S1：stop = peakHigh*(1+stopBuffer)（stopBuffer 默认 0.004）
+    S2：stop = entryEMA20*(1+stopBuffer)
+  - slMode=FIXED_PCT：stop = entryPrice*(1+stopLossPct)
+
+所有 exit 必须写入 trades log：CLOSE_TP1 / CLOSE_TP2 / CLOSE_RUNNER / CLOSE_STOP / CLOSE_TIME，并包含数值原因。
+
+========================
+E) API（独立命名空间，必须）
+========================
+- GET  /api/shortlab/state
+- POST /api/shortlab/reset
+- POST /api/shortlab/toggleAuto
+- GET  /api/shortlab/settings
+- POST /api/shortlab/settings   // 保存设置
+- (可选) POST /api/shortlab/closeAll
+
+state 返回需包含：
+- account（equity/cash/uPnL/rPnL/fees/autoEnabled）
+- settings（全部参数）
+- positions（含 side=SHORT、entry、mark、qty、marginUsed、leverage、uPnL、openedAt、entryReason、stopPrice、tpState）
+- trades（最近 200 条）
+- debug：最近一次对某个 symbol 的“为什么没触发”（可选但很有用）
+
+========================
+F) 前端 UI（必须）
+========================
+/paper_bi.html 上必须包含：
+1) Strategy & Risk Panel（可编辑 + Save）
+2) Account 概览卡片
+3) Positions 表（带 Close 25/50/100 与 Close All）
+4) Trades log（reason 可读）
+5) 状态提醒：SIMULATION ONLY
+前端轮询每 2~5 秒刷新 /api/shortlab/state
+
+========================
+G) 工程交付（必须）
+========================
+- 新增后端文件建议：
+  - /src/shortlab.js（账户引擎）
+  - /src/strategy_short.js（信号判定）
+  - /src/storage.js（增加 paper_shortlab.json 的 load/save）
+- 修改 server.js：新增 /api/shortlab/* 与静态页面路由；导航栏文案改为 Short Lab (Paper)
+- 输出所有新增/修改文件的完整内容，确保 `npm start` 可运行。
+- 再强调一次：全程模拟，不要实现真实交易请求。

@@ -6,6 +6,7 @@ import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
 import { paperReadyEngine } from "./paper-ready";
 import { paperBiEngine } from "./paper-bi";
+import { shortLabEngine } from "./shortlab";
 import { paperSettingsSchema } from "@shared/schema";
 import type { TopMover, KlineData, Kline, RegimeInfo, SignalColor } from "@shared/schema";
 
@@ -20,6 +21,7 @@ export async function registerRoutes(
   await paperEngine.initialize();
   await paperReadyEngine.initialize();
   await paperBiEngine.initialize();
+  await shortLabEngine.initialize();
   startTopMoversRefresh();
 
   markPriceInterval = setInterval(async () => {
@@ -519,6 +521,72 @@ export async function registerRoutes(
     }
   });
 
+  // ==================== SHORT LAB API ====================
+  app.get("/api/shortlab/state", async (req, res) => {
+    try {
+      const state = shortLabEngine.getState();
+      res.json(state);
+    } catch (err) {
+      console.error("Error getting shortlab state:", err);
+      res.status(500).json({ error: "Failed to get shortlab state" });
+    }
+  });
+
+  app.post("/api/shortlab/reset", async (req, res) => {
+    try {
+      await shortLabEngine.reset();
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Error resetting shortlab:", err);
+      res.status(500).json({ error: "Failed to reset shortlab" });
+    }
+  });
+
+  app.post("/api/shortlab/toggleAuto", async (req, res) => {
+    try {
+      const autoEnabled = await shortLabEngine.toggleAuto();
+      res.json({ success: true, autoEnabled });
+    } catch (err) {
+      console.error("Error toggling shortlab auto:", err);
+      res.status(500).json({ error: "Failed to toggle auto" });
+    }
+  });
+
+  app.get("/api/shortlab/settings", async (req, res) => {
+    try {
+      const settings = shortLabEngine.getSettings();
+      res.json(settings);
+    } catch (err) {
+      console.error("Error getting shortlab settings:", err);
+      res.status(500).json({ error: "Failed to get settings" });
+    }
+  });
+
+  app.post("/api/shortlab/settings", async (req, res) => {
+    try {
+      await shortLabEngine.updateSettings(req.body);
+      res.json({ success: true, settings: shortLabEngine.getSettings() });
+    } catch (err) {
+      console.error("Error updating shortlab settings:", err);
+      res.status(500).json({ error: "Failed to update settings" });
+    }
+  });
+
+  app.post("/api/shortlab/closeAll", async (req, res) => {
+    try {
+      const prices = await getAllMarkPrices();
+      const numericPrices = new Map<string, number>();
+      for (const [symbol, priceStr] of Array.from(prices.entries())) {
+        numericPrices.set(symbol, parseFloat(priceStr));
+      }
+      await shortLabEngine.closeAll(numericPrices);
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Error closing all shortlab positions:", err);
+      res.status(500).json({ error: "Failed to close all positions" });
+    }
+  });
+
   signalProcessInterval = setInterval(async () => {
     try {
       const topMovers = await getTopMovers(30);
@@ -606,10 +674,16 @@ export async function registerRoutes(
           const markPriceStr = prices.get(ticker.symbol);
           const markPrice = markPriceStr ? parseFloat(markPriceStr) : klines[klines.length - 1]?.close || 0;
           await paperBiEngine.processSignals(ticker.symbol, klines, markPrice);
+          
+          shortLabEngine.setKlines(ticker.symbol, klines);
+          await shortLabEngine.processSignals(ticker.symbol, klines, markPrice);
         } catch {}
       }
       await paperBiEngine.updateMarkPrices(numericPrices);
       await paperBiEngine.checkExits(numericPrices);
+      
+      await shortLabEngine.updateMarkPrices(numericPrices);
+      await shortLabEngine.checkExits(numericPrices);
     } catch (err) {
       console.error("Error in signal processing interval:", err);
     }

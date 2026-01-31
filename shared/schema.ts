@@ -555,3 +555,147 @@ export interface PaperBiState {
     stopLossPct: number;
   };
 }
+
+// ==================== SHORT LAB TYPES ====================
+export type ShortLabSlMode = "STRUCTURE" | "FIXED_PCT";
+export type ShortLabEntryMode = "S1_PEAK_REJECT" | "S2_BREAKDOWN_RETEST";
+
+export interface ShortLabSettings {
+  initialEquityUSDT: number;
+  marginPerTradeUSDT: number;
+  leverage: number;
+  maxOpenPositions: number;
+  feeRate: number;
+  slMode: ShortLabSlMode;
+  stopLossPct: number;
+  cooldownMs: number;
+  maxDownDist20Entry: number;
+  maxDownDist20S1: number;
+  enableS1: boolean;
+  enableS2: boolean;
+  enableTimeStop: boolean;
+  peakZoneBuffer: number;
+  rejectWickBody: number;
+  rsiRejectLevel: number;
+  shortRetestBand: number;
+  timeStopBars: number;
+  stopBuffer: number;
+  demandZoneBuffer: number;
+}
+
+export interface ShortLabExitPlan {
+  tp1Done: boolean;
+  tp2Done: boolean;
+  runnerMode: boolean;
+  demandLow: number;
+  structureStop: number;
+  openCandleTime: number;
+  barsHeld: number;
+  originalQty: number;
+  lastActionCandleTime: number;
+  ema10: number;
+  ema20: number;
+}
+
+export const shortLabTrades = pgTable("shortlab_trades", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
+  symbol: text("symbol").notNull(),
+  action: text("action").notNull(),
+  price: real("price").notNull(),
+  qty: real("qty").notNull(),
+  notional: real("notional").notNull(),
+  fee: real("fee").notNull(),
+  pnl: real("pnl"),
+  reason: text("reason").notNull(),
+});
+
+export const shortLabPositions = pgTable("shortlab_positions", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  symbol: text("symbol").notNull().unique(),
+  entryPrice: real("entry_price").notNull(),
+  markPrice: real("mark_price").notNull(),
+  qty: real("qty").notNull(),
+  qtyRemaining: real("qty_remaining").notNull(),
+  notional: real("notional").notNull(),
+  leverage: integer("leverage").notNull(),
+  marginUsed: real("margin_used").notNull(),
+  unrealizedPnl: real("unrealized_pnl").notNull(),
+  unrealizedPnlPercent: real("unrealized_pnl_percent").notNull(),
+  stopLossPrice: real("stop_loss_price").notNull(),
+  openedAt: bigint("opened_at", { mode: "number" }).notNull(),
+  signalReason: text("signal_reason").notNull(),
+  entryMode: text("entry_mode").notNull(),
+  exitPlan: jsonb("exit_plan").notNull(),
+});
+
+export const shortLabAccountState = pgTable("shortlab_account_state", {
+  id: serial("id").primaryKey(),
+  cash: real("cash").notNull(),
+  realizedPnl: real("realized_pnl").notNull(),
+  totalFees: real("total_fees").notNull(),
+  winningTrades: integer("winning_trades").notNull(),
+  totalClosedTrades: integer("total_closed_trades").notNull(),
+  isPaused: boolean("is_paused").notNull(),
+  tradeCounter: integer("trade_counter").notNull(),
+  settings: jsonb("settings"),
+});
+
+export const insertShortLabTradeSchema = createInsertSchema(shortLabTrades).omit({ id: true });
+export const insertShortLabPositionSchema = createInsertSchema(shortLabPositions).omit({ id: true });
+export const insertShortLabAccountStateSchema = createInsertSchema(shortLabAccountState).omit({ id: true });
+
+export type InsertShortLabTrade = z.infer<typeof insertShortLabTradeSchema>;
+export type InsertShortLabPosition = z.infer<typeof insertShortLabPositionSchema>;
+export type InsertShortLabAccountState = z.infer<typeof insertShortLabAccountStateSchema>;
+
+export interface ShortLabPosition {
+  id: string;
+  symbol: string;
+  entryPrice: number;
+  markPrice: number;
+  qty: number;
+  qtyRemaining: number;
+  notional: number;
+  leverage: number;
+  marginUsed: number;
+  unrealizedPnl: number;
+  unrealizedPnlPercent: number;
+  stopLossPrice: number;
+  openedAt: number;
+  signalReason: string;
+  entryMode: ShortLabEntryMode;
+  exitPlan: ShortLabExitPlan;
+}
+
+export interface ShortLabTrade {
+  id: string;
+  timestamp: number;
+  symbol: string;
+  action: string;
+  price: number;
+  qty: number;
+  notional: number;
+  fee: number;
+  pnl: number | null;
+  reason: string;
+}
+
+export interface ShortLabState {
+  equity: number;
+  cash: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  totalFees: number;
+  positions: ShortLabPosition[];
+  trades: ShortLabTrade[];
+  isPaused: boolean;
+  autoEnabled: boolean;
+  winRate: number;
+  totalTrades: number;
+  winningTrades: number;
+  settings: ShortLabSettings;
+  regimes: Record<string, BiRegimeInfo>;
+}
