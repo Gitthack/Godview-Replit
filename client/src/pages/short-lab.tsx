@@ -776,7 +776,7 @@ export default function ShortLabPage() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="space-y-4">
         <Card>
           <CardHeader className="py-3">
             <CardTitle className="text-sm flex items-center gap-2">
@@ -790,7 +790,7 @@ export default function ShortLabPage() {
                 No open positions
               </div>
             ) : (
-              <ScrollArea className="h-[400px]">
+              <ScrollArea className="h-[300px]">
                 <div className="space-y-2">
                   {state.positions.map(position => (
                     <PositionCard key={position.id} position={position} />
@@ -814,7 +814,7 @@ export default function ShortLabPage() {
                 No trades yet
               </div>
             ) : (
-              <ScrollArea className="h-[400px]">
+              <ScrollArea className="h-[300px]">
                 {[...state.trades].reverse().map(trade => (
                   <TradeRow key={trade.id} trade={trade} />
                 ))}
