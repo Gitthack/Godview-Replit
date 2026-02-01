@@ -25,23 +25,28 @@ import {
 } from "lucide-react";
 import type { PaperReadyState, PaperReadyPosition, PaperReadyTrade } from "@shared/schema";
 
-function StatCard({ title, value, icon: Icon, trend, suffix }: { 
+function StatCard({ title, value, icon: Icon, trend, suffix, isLive }: { 
   title: string; 
   value: string; 
   icon: any; 
   trend?: "up" | "down" | "neutral";
   suffix?: string;
+  isLive?: boolean;
 }) {
   const trendColor = trend === "up" ? "text-emerald-400" : trend === "down" ? "text-red-400" : "text-muted-foreground";
+  const heartbeatClass = isLive ? (trend === "up" ? "heartbeat-profit" : trend === "down" ? "heartbeat-loss" : "") : "";
   return (
     <Card>
       <CardContent className="p-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs text-muted-foreground">{title}</p>
-            <p className={`text-lg font-bold ${trendColor}`}>{value}{suffix}</p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-muted-foreground truncate">{title}</p>
+            <p className={`text-lg font-bold font-mono ${trendColor} ${heartbeatClass} truncate`}>
+              {value}
+              {suffix && <span className="text-xs ml-1 opacity-70">{suffix}</span>}
+            </p>
           </div>
-          <Icon className={`w-5 h-5 ${trendColor}`} />
+          <Icon className={`w-5 h-5 flex-shrink-0 ${trendColor}`} />
         </div>
       </CardContent>
     </Card>
@@ -284,6 +289,7 @@ export default function PaperReady() {
           value={`$${(state?.unrealizedPnl ?? 0).toFixed(2)}`}
           icon={state?.unrealizedPnl && state.unrealizedPnl >= 0 ? TrendingUp : TrendingDown}
           trend={state?.unrealizedPnl && state.unrealizedPnl >= 0 ? "up" : "down"}
+          isLive={(state?.unrealizedPnl ?? 0) !== 0}
         />
         <StatCard 
           title="Realized P&L" 

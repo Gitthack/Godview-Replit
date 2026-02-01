@@ -110,25 +110,28 @@ interface ShortLabState {
   regimes: Record<string, BiRegimeInfo>;
 }
 
-function StatCard({ title, value, icon: Icon, trend, suffix }: { 
+function StatCard({ title, value, icon: Icon, trend, suffix, isLive }: { 
   title: string; 
   value: string; 
   icon: any; 
   trend?: "up" | "down" | "neutral";
   suffix?: string;
+  isLive?: boolean;
 }) {
   const trendColor = trend === "up" ? "text-emerald-400" : trend === "down" ? "text-red-400" : "text-muted-foreground";
+  const heartbeatClass = isLive ? (trend === "up" ? "heartbeat-profit" : trend === "down" ? "heartbeat-loss" : "") : "";
   return (
     <Card>
       <CardContent className="p-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs text-muted-foreground">{title}</p>
-            <p className={`text-lg font-bold font-mono ${trendColor}`}>
-              {value}{suffix}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-muted-foreground truncate">{title}</p>
+            <p className={`text-lg font-bold font-mono ${trendColor} ${heartbeatClass} truncate`}>
+              {value}
+              {suffix && <span className="text-xs ml-1 opacity-70">{suffix}</span>}
             </p>
           </div>
-          <Icon className={`h-5 w-5 ${trendColor}`} />
+          <Icon className={`h-5 w-5 flex-shrink-0 ${trendColor}`} />
         </div>
       </CardContent>
     </Card>
@@ -699,7 +702,7 @@ export default function ShortLabPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <StatCard
           title="Equity"
           value={`$${equity.toFixed(2)}`}
@@ -713,13 +716,14 @@ export default function ShortLabPage() {
           trend="neutral"
         />
         <StatCard
-          title="Unrealized PnL"
+          title="Unrealized"
           value={`${unrealizedPnl >= 0 ? "+" : ""}$${unrealizedPnl.toFixed(2)}`}
           icon={TrendingDown}
           trend={unrealizedPnl > 0 ? "up" : unrealizedPnl < 0 ? "down" : "neutral"}
+          isLive={unrealizedPnl !== 0}
         />
         <StatCard
-          title="Realized PnL"
+          title="Realized"
           value={`${realizedPnl >= 0 ? "+" : ""}$${realizedPnl.toFixed(2)}`}
           icon={TrendingDown}
           trend={realizedPnl > 0 ? "up" : realizedPnl < 0 ? "down" : "neutral"}
@@ -729,43 +733,43 @@ export default function ShortLabPage() {
           value={`${(winRate * 100).toFixed(1)}%`}
           icon={Percent}
           trend={winRate >= 0.5 ? "up" : "down"}
-          suffix={` (${state.winningTrades ?? 0}/${state.totalTrades ?? 0})`}
+          suffix={`(${state.winningTrades ?? 0}/${state.totalTrades ?? 0})`}
         />
       </div>
 
       <Card className="border-red-500/20">
-        <CardHeader className="py-3">
+        <CardHeader className="py-2 px-3">
           <CardTitle className="text-sm flex items-center gap-2">
             <Activity className="h-4 w-4" />
             Strategy Parameters
           </CardTitle>
         </CardHeader>
-        <CardContent className="pb-3">
-          <div className="grid grid-cols-6 gap-4 text-xs">
-            <div>
-              <span className="text-muted-foreground">Initial Equity: </span>
-              <span className="font-mono">${state.settings?.initialEquityUSDT ?? 1000}</span>
+        <CardContent className="px-3 pb-3">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <div className="whitespace-nowrap">
+              <span className="text-muted-foreground">Capital: </span>
+              <span className="font-mono font-medium">${state.settings?.initialEquityUSDT ?? 1000}</span>
             </div>
-            <div>
-              <span className="text-muted-foreground">Margin/Trade: </span>
-              <span className="font-mono">${state.settings?.marginPerTradeUSDT ?? 500}</span>
+            <div className="whitespace-nowrap">
+              <span className="text-muted-foreground">Per Trade: </span>
+              <span className="font-mono font-medium">${state.settings?.marginPerTradeUSDT ?? 200}</span>
             </div>
-            <div>
+            <div className="whitespace-nowrap">
               <span className="text-muted-foreground">Leverage: </span>
-              <span className="font-mono">{state.settings?.leverage ?? 20}x</span>
+              <span className="font-mono font-medium">{state.settings?.leverage ?? 15}x</span>
             </div>
-            <div>
-              <span className="text-muted-foreground">Max Positions: </span>
-              <span className="font-mono">{state.settings?.maxOpenPositions ?? 1}</span>
+            <div className="whitespace-nowrap">
+              <span className="text-muted-foreground">Max Pos: </span>
+              <span className="font-mono font-medium">{state.settings?.maxOpenPositions ?? 1}</span>
             </div>
-            <div>
-              <span className="text-muted-foreground">SL Mode: </span>
-              <span className="font-mono">{state.settings?.slMode ?? "STRUCTURE"}</span>
+            <div className="whitespace-nowrap">
+              <span className="text-muted-foreground">SL: </span>
+              <span className="font-mono font-medium">{state.settings?.slMode ?? "STRUCTURE"}</span>
             </div>
-            <div>
+            <div className="whitespace-nowrap">
               <span className="text-muted-foreground">Setups: </span>
-              <span className="font-mono">
-                {state.settings?.enableS1 ? "S1" : ""} {state.settings?.enableS2 ? "S2" : ""}
+              <span className="font-mono font-medium">
+                {state.settings?.enableS1 ? "S1 " : ""}{state.settings?.enableS2 ? "S2" : ""}
               </span>
             </div>
           </div>

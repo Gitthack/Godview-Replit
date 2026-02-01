@@ -43,7 +43,7 @@ class PaperReadyEngine {
   private static readonly FEE_RATE = 0.0004;
   private static readonly DEFAULT_SETTINGS: PaperReadySettings = {
     initialCapital: 1000,
-    capitalPerTrade: 500,
+    capitalPerTrade: 200,
     leverage: 20,
     maxPositions: 1,
     slPct: 0.025,

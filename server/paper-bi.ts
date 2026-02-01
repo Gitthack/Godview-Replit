@@ -108,7 +108,7 @@ class PaperBiEngine {
   private static readonly COOLDOWN_MS = 60000;
   private static readonly DEFAULT_SETTINGS: PaperBiSettings = {
     initialCapital: 1000,
-    marginPerTrade: 500,
+    marginPerTrade: 200,
     leverage: 15,
     maxPositions: 1,
     stopLossPct: 0.03,

@@ -68,8 +68,8 @@ function calculateRSI(closes: number[], period: number = 14): number {
 class ShortLabEngine {
   private static readonly DEFAULT_SETTINGS: ShortLabSettings = {
     initialEquityUSDT: 1000,
-    marginPerTradeUSDT: 500,
-    leverage: 20,
+    marginPerTradeUSDT: 200,
+    leverage: 15,
     maxOpenPositions: 1,
     feeRate: 0.0004,
     slMode: "STRUCTURE",

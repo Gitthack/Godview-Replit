@@ -325,4 +325,43 @@
   .border.hover-elevate:not(.no-hover-interaction-elevate)::after {
     inset: -1px;
   }
+
+  /* Heartbeat animation for live PnL values */
+  @keyframes heartbeat {
+    0%, 100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    50% {
+      transform: scale(1.02);
+      opacity: 0.9;
+    }
+  }
+
+  @keyframes pulse-glow {
+    0%, 100% {
+      box-shadow: 0 0 0 0 transparent;
+    }
+    50% {
+      box-shadow: 0 0 8px 2px currentColor;
+    }
+  }
+
+  .animate-heartbeat {
+    animation: heartbeat 1.5s ease-in-out infinite;
+  }
+
+  .animate-pulse-glow {
+    animation: pulse-glow 2s ease-in-out infinite;
+  }
+
+  .heartbeat-profit {
+    animation: heartbeat 1.5s ease-in-out infinite;
+    text-shadow: 0 0 8px rgba(52, 211, 153, 0.4);
+  }
+
+  .heartbeat-loss {
+    animation: heartbeat 1.5s ease-in-out infinite;
+    text-shadow: 0 0 8px rgba(248, 113, 113, 0.4);
+  }
 }

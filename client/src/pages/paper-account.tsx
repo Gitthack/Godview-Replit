@@ -50,12 +50,13 @@ function PnlDisplay({ value, showSign = true }: { value: number; showSign?: bool
   );
 }
 
-function StatCard({ title, value, icon: Icon, variant = "default", testId }: { 
+function StatCard({ title, value, icon: Icon, variant = "default", testId, isLive }: { 
   title: string; 
   value: React.ReactNode; 
   icon: React.ComponentType<{ className?: string }>;
   variant?: "default" | "success" | "danger" | "warning";
   testId?: string;
+  isLive?: boolean;
 }) {
   const variants = {
     default: "bg-card",
@@ -63,6 +64,7 @@ function StatCard({ title, value, icon: Icon, variant = "default", testId }: {
     danger: "bg-red-500/10 border-red-500/20",
     warning: "bg-yellow-500/10 border-yellow-500/20",
   };
+  const heartbeatClass = isLive ? (variant === "success" ? "heartbeat-profit" : variant === "danger" ? "heartbeat-loss" : "") : "";
 
   return (
     <Card className={variants[variant]} data-testid={testId}>
@@ -71,9 +73,9 @@ function StatCard({ title, value, icon: Icon, variant = "default", testId }: {
           <div className={`p-1.5 sm:p-2 rounded-md ${variant === "default" ? "bg-muted" : "bg-transparent"}`}>
             <Icon className={`w-4 h-4 sm:w-5 sm:h-5 ${variant === "success" ? "text-emerald-400" : variant === "danger" ? "text-red-400" : variant === "warning" ? "text-yellow-400" : "text-muted-foreground"}`} />
           </div>
-          <div>
-            <div className="text-[10px] sm:text-xs text-muted-foreground">{title}</div>
-            <div className="text-sm sm:text-lg font-bold font-mono">{value}</div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] sm:text-xs text-muted-foreground truncate">{title}</div>
+            <div className={`text-sm sm:text-lg font-bold font-mono truncate ${heartbeatClass}`}>{value}</div>
           </div>
         </div>
       </CardContent>
@@ -548,6 +550,7 @@ export default function PaperAccount() {
             icon={state?.unrealizedPnl && state.unrealizedPnl >= 0 ? TrendingUp : TrendingDown}
             variant={state?.unrealizedPnl && state.unrealizedPnl >= 0 ? "success" : "danger"}
             testId="card-unrealized-pnl"
+            isLive={(state?.unrealizedPnl ?? 0) !== 0}
           />
           <StatCard
             title="Realized P&L"
