@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { TrendingUp, Wallet, Activity, Zap, ArrowUpDown, Beaker, BarChart3, Settings2 } from "lucide-react";
+import { TrendingUp, Wallet, Activity, Zap, ArrowUpDown, Beaker, BarChart3, Settings2, Rocket } from "lucide-react";
 
 export function Navigation() {
   const [location] = useLocation();
@@ -92,6 +92,17 @@ export function Navigation() {
               >
                 <Settings2 className="w-4 h-4 text-cyan-400" />
                 <span className="hidden sm:inline">Optimizer</span>
+              </Button>
+            </Link>
+            <Link href="/autodeploy">
+              <Button
+                variant={location === "/autodeploy" ? "secondary" : "ghost"}
+                size="sm"
+                className="gap-2"
+                data-testid="nav-autodeploy"
+              >
+                <Rocket className="w-4 h-4 text-orange-400" />
+                <span className="hidden sm:inline">Deploy</span>
               </Button>
             </Link>
           </nav>
