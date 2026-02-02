@@ -207,6 +207,7 @@ export interface ExitPlanSettings {
   stallBars: number;
   stallExitPct: number;
   runnerConfirmBars: number;
+  runnerConfirmBarsParabolic?: number;
   nextTouchWindowBars: number;
   minQty: number;
 }
@@ -227,14 +228,15 @@ export interface PaperSettings {
 export const exitPlanSettingsSchema = z.object({
   lookbackPeak: z.number().min(20).max(200),
   peakZoneBuffer: z.number().min(0.001).max(0.05),
-  emaRetestBand: z.number().min(0.001).max(0.02),
+  emaRetestBand: z.number().min(0.0005).max(0.02),
   tp1SellPct: z.number().min(0.1).max(0.8),
   tp2SellPct: z.number().min(0.1).max(0.5),
   stallBars: z.number().min(2).max(10),
   stallExitPct: z.number().min(0.2).max(0.8),
-  runnerConfirmBars: z.number().min(1).max(3),
-  nextTouchWindowBars: z.number().min(4).max(24),
-  minQty: z.number().min(0.00001).max(0.01),
+  runnerConfirmBars: z.number().min(0).max(5),
+  runnerConfirmBarsParabolic: z.number().min(0).max(5).optional(),
+  nextTouchWindowBars: z.number().min(1).max(48),
+  minQty: z.number().min(0.00001).max(1),
 });
 
 export const paperSettingsSchema = z.object({

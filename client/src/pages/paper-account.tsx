@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { StatCard } from "@/components/ui/stat-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageContainer } from "@/components/ui/page-container";
@@ -31,6 +32,7 @@ import {
   Target,
   Zap,
   Eye,
+  ChevronDown,
 } from "lucide-react";
 import type { PaperAccountState, PaperSettings, Position, Trade, WatchState } from "@shared/schema";
 
@@ -225,6 +227,9 @@ function TradeRow({ trade }: { trade: Trade }) {
 
 function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSettings; onSave: (settings: PaperSettings) => void }) {
   const [open, setOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   const defaultExitPlan = {
     lookbackPeak: 96,
     peakZoneBuffer: 0.006,
@@ -234,6 +239,7 @@ function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSe
     stallBars: 4,
     stallExitPct: 0.5,
     runnerConfirmBars: 1,
+    runnerConfirmBarsParabolic: 0,
     nextTouchWindowBars: 12,
     minQty: 0.0001,
   };
@@ -251,12 +257,36 @@ function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSe
     exitPlan: defaultExitPlan,
   });
 
+  const validateSettings = (): boolean => {
+    const newErrors: Record<string, string> = {};
+    const ep = settings.exitPlan || defaultExitPlan;
+
+    if (ep.tp1SellPct < 0.1 || ep.tp1SellPct > 0.8) newErrors.tp1SellPct = "10% - 80%";
+    if (ep.tp2SellPct < 0.1 || ep.tp2SellPct > 0.5) newErrors.tp2SellPct = "10% - 50%";
+    if (ep.peakZoneBuffer < 0.001 || ep.peakZoneBuffer > 0.05) newErrors.peakZoneBuffer = "0.1% - 5%";
+    if (ep.emaRetestBand < 0.0005 || ep.emaRetestBand > 0.02) newErrors.emaRetestBand = "0.05% - 2%";
+    if (ep.stallBars < 2 || ep.stallBars > 10) newErrors.stallBars = "2 - 10 bars";
+    if (ep.stallExitPct < 0.2 || ep.stallExitPct > 0.8) newErrors.stallExitPct = "20% - 80%";
+    if (ep.lookbackPeak < 20 || ep.lookbackPeak > 200) newErrors.lookbackPeak = "20 - 200 bars";
+    if (ep.runnerConfirmBars < 0 || ep.runnerConfirmBars > 5) newErrors.runnerConfirmBars = "0 - 5 bars";
+    if (ep.nextTouchWindowBars < 1 || ep.nextTouchWindowBars > 48) newErrors.nextTouchWindowBars = "1 - 48 bars";
+    if (ep.minQty <= 0 || ep.minQty > 1) newErrors.minQty = "> 0, max 1";
+    const parabolic = ep.runnerConfirmBarsParabolic ?? 0;
+    if (parabolic < 0 || parabolic > 5) newErrors.runnerConfirmBarsParabolic = "0 - 5 bars";
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
   const handleSave = () => {
+    if (!validateSettings()) return;
     onSave(settings);
     setOpen(false);
   };
 
   const ep = settings.exitPlan || defaultExitPlan;
+
+  const inputClass = (field: string) => errors[field] ? "border-red-500" : "";
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -354,7 +384,7 @@ function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSe
                 <Target className="w-4 h-4 text-primary" />
                 <span className="font-medium text-foreground">Exit Plan Strategy</span>
               </div>
-              <p>TP1 (50%) at peak zone, TP2 (30%) on EMA20 retest bounce, Runner (20%) trails EMA10. Stall exit triggers if price fails to hold above EMA20.</p>
+              <p>TP1 at peak zone, TP2 on EMA20 retest bounce, Runner trails EMA10. Stall exit triggers if price fails to hold above EMA20.</p>
             </div>
             
             <div className="grid grid-cols-2 gap-4">
@@ -363,18 +393,24 @@ function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSe
                 <Input
                   type="number"
                   step="5"
+                  className={inputClass("tp1SellPct")}
                   value={ep.tp1SellPct * 100}
                   onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, tp1SellPct: (parseFloat(e.target.value) || 50) / 100 } })}
+                  data-testid="input-tp1-sell-pct"
                 />
+                {errors.tp1SellPct && <p className="text-xs text-red-500">{errors.tp1SellPct}</p>}
               </div>
               <div className="space-y-2">
                 <Label>TP2 Sell %</Label>
                 <Input
                   type="number"
                   step="5"
+                  className={inputClass("tp2SellPct")}
                   value={ep.tp2SellPct * 100}
                   onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, tp2SellPct: (parseFloat(e.target.value) || 30) / 100 } })}
+                  data-testid="input-tp2-sell-pct"
                 />
+                {errors.tp2SellPct && <p className="text-xs text-red-500">{errors.tp2SellPct}</p>}
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -383,38 +419,125 @@ function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSe
                 <Input
                   type="number"
                   step="0.1"
+                  className={inputClass("peakZoneBuffer")}
                   value={ep.peakZoneBuffer * 100}
                   onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, peakZoneBuffer: (parseFloat(e.target.value) || 0.6) / 100 } })}
+                  data-testid="input-peak-zone-buffer"
                 />
+                {errors.peakZoneBuffer && <p className="text-xs text-red-500">{errors.peakZoneBuffer}</p>}
               </div>
+              <div className="space-y-2">
+                <Label>EMA Retest Band %</Label>
+                <Input
+                  type="number"
+                  step="0.1"
+                  className={inputClass("emaRetestBand")}
+                  value={ep.emaRetestBand * 100}
+                  onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, emaRetestBand: (parseFloat(e.target.value) || 0.3) / 100 } })}
+                  data-testid="input-ema-retest-band"
+                />
+                {errors.emaRetestBand && <p className="text-xs text-red-500">{errors.emaRetestBand}</p>}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Stall Bars</Label>
                 <Input
                   type="number"
+                  className={inputClass("stallBars")}
                   value={ep.stallBars}
                   onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, stallBars: parseInt(e.target.value) || 4 } })}
+                  data-testid="input-stall-bars"
                 />
+                {errors.stallBars && <p className="text-xs text-red-500">{errors.stallBars}</p>}
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Stall Exit %</Label>
                 <Input
                   type="number"
                   step="5"
+                  className={inputClass("stallExitPct")}
                   value={ep.stallExitPct * 100}
                   onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, stallExitPct: (parseFloat(e.target.value) || 50) / 100 } })}
+                  data-testid="input-stall-exit-pct"
                 />
+                {errors.stallExitPct && <p className="text-xs text-red-500">{errors.stallExitPct}</p>}
               </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Peak Lookback (bars)</Label>
                 <Input
                   type="number"
+                  className={inputClass("lookbackPeak")}
                   value={ep.lookbackPeak}
                   onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, lookbackPeak: parseInt(e.target.value) || 96 } })}
+                  data-testid="input-lookback-peak"
                 />
+                {errors.lookbackPeak && <p className="text-xs text-red-500">{errors.lookbackPeak}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label>Runner Confirm Bars</Label>
+                <Input
+                  type="number"
+                  className={inputClass("runnerConfirmBars")}
+                  value={ep.runnerConfirmBars}
+                  onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, runnerConfirmBars: parseInt(e.target.value) || 1 } })}
+                  data-testid="input-runner-confirm-bars"
+                />
+                {errors.runnerConfirmBars && <p className="text-xs text-red-500">{errors.runnerConfirmBars}</p>}
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Next Touch Window (bars)</Label>
+                <Input
+                  type="number"
+                  className={inputClass("nextTouchWindowBars")}
+                  value={ep.nextTouchWindowBars}
+                  onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, nextTouchWindowBars: parseInt(e.target.value) || 12 } })}
+                  data-testid="input-next-touch-window"
+                />
+                {errors.nextTouchWindowBars && <p className="text-xs text-red-500">{errors.nextTouchWindowBars}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label>Min Qty</Label>
+                <Input
+                  type="number"
+                  step="0.0001"
+                  className={inputClass("minQty")}
+                  value={ep.minQty}
+                  onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, minQty: parseFloat(e.target.value) || 0.0001 } })}
+                  data-testid="input-min-qty"
+                />
+                {errors.minQty && <p className="text-xs text-red-500">{errors.minQty}</p>}
+              </div>
+            </div>
+
+            <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="mt-4">
+              <CollapsibleTrigger asChild>
+                <Button variant="ghost" size="sm" className="w-full justify-between" data-testid="button-advanced-toggle">
+                  <span className="text-sm text-muted-foreground">Advanced Settings</span>
+                  <ChevronDown className={`w-4 h-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`} />
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-4 space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Runner Confirm Bars (Parabolic)</Label>
+                    <Input
+                      type="number"
+                      className={inputClass("runnerConfirmBarsParabolic")}
+                      value={ep.runnerConfirmBarsParabolic ?? 0}
+                      onChange={(e) => setSettings({ ...settings, exitPlan: { ...ep, runnerConfirmBarsParabolic: parseInt(e.target.value) || 0 } })}
+                      data-testid="input-runner-confirm-bars-parabolic"
+                    />
+                    {errors.runnerConfirmBarsParabolic && <p className="text-xs text-red-500">{errors.runnerConfirmBarsParabolic}</p>}
+                    <p className="text-xs text-muted-foreground">Bars to confirm runner exit in parabolic regime (0 = immediate)</p>
+                  </div>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
           </TabsContent>
         </Tabs>
         

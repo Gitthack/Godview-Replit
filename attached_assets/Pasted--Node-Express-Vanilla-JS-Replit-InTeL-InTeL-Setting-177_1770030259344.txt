@@ -1,0 +1,125 @@
+你是资深全栈工程师（Node/Express + Vanilla JS）。请在我现有 Replit 项目里，针对“原本的页面/模块叫 InTeL”的设置弹窗做增强：只改 InTeL 的 Settings UI 与 settings 读写，不改任何策略逻辑、不改变其他页面的策略与行为（包括其他 paper trading 页面/auto 页面/short 页面都必须保持原样）。
+
+========================
+硬性约束（必须遵守）
+========================
+1) 只允许改动 InTeL 页面相关文件（InTeL UI / InTeL settings 读写 / 通用 settings 存储模块可加字段但不能影响别的页面）。
+2) 任何交易逻辑（信号判定、开平仓、回测、P&L 计算）都不要改；只增加“可调参数的 UI + 读写 + 校验 + 回显”。
+3) 其他页面的默认参数、保存参数、运行参数必须完全不变：如果用户从未打开 InTeL Settings，其他页面不得受到影响。
+4) 新增字段必须向后兼容：旧 settings 文件缺字段时，用 config 默认值补齐，但只在 InTeL 读取/保存时写入。
+
+========================
+目标
+========================
+当前 InTeL Settings 弹窗里 Exit Plan tab 只显示 6 个字段：
+- TP1 Sell %、TP2 Sell %
+- Peak Zone Buffer %、Stall Bars、Stall Exit %、Peak Lookback (bars)
+
+但 config.paper.exitPlan 实际还有：
+- emaRetestBand
+- runnerConfirmBars
+- runnerConfirmBarsParabolic
+- nextTouchWindowBars
+- minQty
+
+请把这些缺失字段补齐到 InTeL 的 Exit Plan UI，并修复所有“百分比口径”问题，保证 InTeL 页面显示的值与保存的值一致。
+
+========================
+A) InTeL Settings UI：Exit Plan 需要新增字段（必须）
+========================
+在 InTeL Settings -> Exit Plan tab 里新增输入框（保持当前弹窗风格，两列布局）：
+
+1) EMA Retest Band %
+- UI：输入 0.3 代表 0.3%
+- 存储：exitPlan.emaRetestBand = 0.003
+- 校验：0.05% ~ 2%（即 0.0005 ~ 0.02）
+
+2) Runner Confirm Bars
+- 存储：exitPlan.runnerConfirmBars（整数）
+- 校验：0 ~ 5
+
+3) Next Touch Window (bars)
+- 存储：exitPlan.nextTouchWindowBars（整数）
+- 校验：1 ~ 48
+
+4) Min Qty
+- 存储：exitPlan.minQty（number）
+- 校验：>0（默认 0.0001，上限 1）
+
+5) Runner Confirm Bars (Parabolic)（放在 Advanced 折叠区，默认收起）
+- 存储：exitPlan.runnerConfirmBarsParabolic（整数）
+- 校验：0 ~ 5
+
+========================
+B) 百分比口径统一（必须）
+========================
+请实现并复用以下转换函数（放在 InTeL 专用 settings 工具文件里，避免影响其他页面）：
+
+- pctToRatio(50) => 0.50
+- ratioToPct(0.50) => 50
+
+- pctToDecimal(0.6) => 0.006
+- decimalToPct(0.006) => 0.6
+
+并确保这些字段采用正确口径：
+1) “占比类（% of position）”——UI 输入 50/30/50，存储 0.50/0.30/0.50
+- tp1SellPct
+- tp2SellPct
+- stallExitPct
+
+2) “价格偏离类（% move）”——UI 输入 0.6/0.3，存储 0.006/0.003
+- peakZoneBuffer
+- emaRetestBand
+
+注意：Peak Zone Buffer UI 显示 0.6% 必须保存为 0.006（不是 0.6）。
+
+========================
+C) Settings 读写（必须，且只影响 InTeL）
+========================
+我项目里已有 settings 存储方式（可能是 /data/settings.json、localStorage、或 /api/settings）。
+要求：
+1) InTeL 读取 settings 时只读取并合并 InTeL 命名空间：
+- intelSettings.exitPlan（或 intel.exitPlan）
+2) 如果旧数据缺字段，用 config.paper.exitPlan 的默认值补齐。
+3) 保存时只写回 intelSettings.exitPlan，不要覆盖/修改其他页面的 settings。
+4) 保存成功后：
+- toast “Saved”
+- 重新 load settings 并回显最新值
+
+如果项目当前没有命名空间（直接把 exitPlan 存在 paper.exitPlan），请新增命名空间：
+- intelSettings.exitPlan
+并保持旧的 paper.exitPlan 完全不变（不要迁移，不要删除，不要改字段）。
+
+========================
+D) 只改 InTeL 页面文件：如何定位（必须做到）
+========================
+请先在代码里定位以下内容：
+- InTeL 页面入口文件（例如 /public/intel.html 或主页里某个 tab 标注 InTeL）
+- InTeL Settings 弹窗的 HTML（包含 “InTeL Settings” 标题与 General/Exit Plan tabs）
+- 负责保存设置的 JS（监听 Save Settings 点击事件）
+
+你需要改的只应该包括：
+- InTeL 的 HTML（补充输入框/advanced 区/错误提示容器）
+- InTeL 的 JS（读取、回显、校验、保存、百分比换算、toast）
+- 如果需要一个共用 settings 存储模块：只能“追加”intelSettings 字段，不允许改动其他 key 的读写行为
+
+========================
+E) 输入校验与交互（必须）
+========================
+- 输入非法：红色描边 + 下方错误文字
+- Save 时若有错误：阻止保存并滚动到第一个错误
+- 移动端适配良好
+- 加单位提示：% / bars / qty
+- Advanced 折叠区默认收起，用户展开才看到 parabolic 字段
+
+========================
+F) 交付（必须输出完整文件内容）
+========================
+请输出你新增/修改的所有文件“完整内容”（不是片段），并保证 npm start 可运行。
+在输出末尾用简短说明告诉我：
+- InTeL 页面如何打开 Settings
+- 新增字段在哪里（Exit Plan）
+- 口径说明：例如 “Peak Zone Buffer 0.6% 会保存为 0.006；TP1 50% 会保存为 0.50”
+- 明确声明：未修改任何交易策略逻辑，未影响其他页面参数
+
+现在开始实现并输出所有相关文件。
