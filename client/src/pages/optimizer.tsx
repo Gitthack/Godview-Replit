@@ -63,6 +63,10 @@ export default function Optimizer() {
       const es = new EventSource(`/api/optimizer/stream/${activeJobId}`);
       eventSourceRef.current = es;
 
+      es.onopen = () => {
+        setLogs(prev => [...prev.slice(-49), "Connected to stream..."]);
+      };
+
       es.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
@@ -236,7 +240,14 @@ export default function Optimizer() {
 
             <Button 
               className="w-full" 
-              onClick={() => startMutation.mutate()}
+              onClick={() => {
+                setLogs(["Starting optimization job..."]);
+                toast({
+                  title: "Starting...",
+                  description: "Connecting to optimizer service",
+                });
+                startMutation.mutate();
+              }}
               disabled={isRunning || startMutation.isPending}
               data-testid="button-start-optimizer"
             >
