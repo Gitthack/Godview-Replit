@@ -1,8 +1,10 @@
 import { config } from "../config";
 import { calculateEMA, calculateRSI, calculateSignal } from "../indicators";
 import { classifyRegime, checkEntryFilter } from "../strategy";
-import type { RawKline } from "../binance";
+import { RawKline } from "../binance";
 import type { LongParams, ShortParams, BacktestMetrics, Kline } from "@shared/schema";
+
+export { RawKline };
 
 interface BacktestPosition {
   symbol: string;
@@ -591,4 +593,9 @@ export function generateShortParams(numCandidates: number): ShortParams[] {
 
 function randomInRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
+}
+
+export function scoreMetrics(m: BacktestMetrics): number {
+  const logTrades = m.trades > 0 ? Math.log(m.trades + 1) : 0;
+  return m.returnPct - 1.5 * m.maxDDPct + 0.2 * logTrades - 0.8 * m.feesRatio;
 }

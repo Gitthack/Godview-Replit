@@ -471,6 +471,32 @@ export function calculateSlippage(
   };
 }
 
+export async function fetchKlinesForOptimizer(
+  symbols: string[],
+  days: number
+): Promise<Map<string, RawKline[]>> {
+  const result = new Map<string, RawKline[]>();
+  const limit = Math.min(days * 48, 1500);
+  
+  for (const symbol of symbols) {
+    try {
+      const klines = await getKlines(symbol, "30m", limit);
+      if (klines.length > 0) {
+        result.set(symbol, klines);
+      }
+    } catch (err) {
+      console.error(`[OPTIMIZER] Failed to fetch klines for ${symbol}:`, err);
+    }
+    await new Promise(r => setTimeout(r, 50));
+  }
+  
+  return result;
+}
+
+export async function get24hrTickers(): Promise<Ticker24h[]> {
+  return getTopMovers(100);
+}
+
 export async function getExecutionPrice(
   symbol: string,
   side: "BUY" | "SELL",
