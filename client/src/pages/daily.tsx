@@ -175,29 +175,29 @@ export default function Daily() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <StatCard
               title="Today P&L"
-              value={`${(state.today.pnlRealized + state.today.pnlUnrealized) >= 0 ? "+" : ""}$${(state.today.pnlRealized + state.today.pnlUnrealized).toFixed(2)}`}
-              subtitle={`R: $${state.today.pnlRealized.toFixed(2)} | U: $${state.today.pnlUnrealized.toFixed(2)}`}
+              value={`${((state.today.pnlRealized ?? 0) + (state.today.pnlUnrealized ?? 0)) >= 0 ? "+" : ""}$${((state.today.pnlRealized ?? 0) + (state.today.pnlUnrealized ?? 0)).toFixed(2)}`}
+              subtitle={`R: $${(state.today.pnlRealized ?? 0).toFixed(2)} | U: $${(state.today.pnlUnrealized ?? 0).toFixed(2)}`}
               icon={DollarSign}
-              variant={(state.today.pnlRealized + state.today.pnlUnrealized) >= 0 ? "success" : "danger"}
+              variant={((state.today.pnlRealized ?? 0) + (state.today.pnlUnrealized ?? 0)) >= 0 ? "success" : "danger"}
             />
             <StatCard
               title="Today Return"
-              value={`${state.today.returnPct >= 0 ? "+" : ""}${state.today.returnPct.toFixed(2)}%`}
-              subtitle={`Start: $${state.today.startEquity.toFixed(0)} → End: $${state.today.endEquity.toFixed(0)}`}
-              icon={state.today.returnPct >= 0 ? TrendingUp : TrendingDown}
-              variant={state.today.returnPct >= 0 ? "success" : "danger"}
+              value={`${(state.today.returnPct ?? 0) >= 0 ? "+" : ""}${(state.today.returnPct ?? 0).toFixed(2)}%`}
+              subtitle={`Start: $${(state.today.startEquity ?? 0).toFixed(0)} → End: $${(state.today.endEquity ?? 0).toFixed(0)}`}
+              icon={(state.today.returnPct ?? 0) >= 0 ? TrendingUp : TrendingDown}
+              variant={(state.today.returnPct ?? 0) >= 0 ? "success" : "danger"}
             />
             <StatCard
               title="Drawdown"
-              value={`-${state.today.drawdownNowPct.toFixed(2)}%`}
-              subtitle={`Max: -${state.today.drawdownMaxPct.toFixed(2)}%`}
+              value={`-${(state.today.drawdownNowPct ?? 0).toFixed(2)}%`}
+              subtitle={`Max: -${(state.today.drawdownMaxPct ?? 0).toFixed(2)}%`}
               icon={TrendingDown}
-              variant={state.today.drawdownMaxPct >= thresholds.maxDrawdownPct ? "danger" : "warning"}
+              variant={(state.today.drawdownMaxPct ?? 0) >= thresholds.maxDrawdownPct ? "danger" : "warning"}
             />
             <StatCard
               title="Fees Today"
-              value={`-$${state.today.fees.toFixed(2)}`}
-              subtitle={`Ratio: ${(state.today.feesRatio * 100).toFixed(1)}%`}
+              value={`-$${(state.today.fees ?? 0).toFixed(2)}`}
+              subtitle={`Ratio: ${((state.today.feesRatio ?? 0) * 100).toFixed(1)}%`}
               icon={Percent}
               variant="default"
             />
@@ -206,25 +206,25 @@ export default function Daily() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <StatCard
               title="Gross Notional"
-              value={`$${state.today.grossNotional.toFixed(0)}`}
+              value={`$${(state.today.grossNotional ?? 0).toFixed(0)}`}
               icon={BarChart3}
               variant="default"
             />
             <StatCard
               title="Net Exposure"
-              value={`$${state.today.netExposure.toFixed(0)}`}
+              value={`$${(state.today.netExposure ?? 0).toFixed(0)}`}
               icon={Shield}
               variant="default"
             />
             <StatCard
               title="Leverage"
-              value={`${state.today.leverageUsed.toFixed(2)}x`}
+              value={`${(state.today.leverageUsed ?? 0).toFixed(2)}x`}
               icon={Zap}
-              variant={state.today.leverageUsed > 5 ? "warning" : "default"}
+              variant={(state.today.leverageUsed ?? 0) > 5 ? "warning" : "default"}
             />
             <StatCard
               title="Concentration"
-              value={`${state.today.concentrationTop1Pct.toFixed(0)}% / ${state.today.concentrationTop3Pct.toFixed(0)}%`}
+              value={`${(state.today.concentrationTop1Pct ?? 0).toFixed(0)}% / ${(state.today.concentrationTop3Pct ?? 0).toFixed(0)}%`}
               subtitle="Top1 / Top3"
               icon={Target}
               variant="default"
@@ -293,31 +293,31 @@ export default function Daily() {
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <StatCard
               title="Trades Today"
-              value={state.today.tradesCount.toString()}
+              value={(state.today.tradesCount ?? 0).toString()}
               icon={Activity}
               variant="default"
             />
             <StatCard
               title="Win Rate"
-              value={`${(state.today.winRate * 100).toFixed(1)}%`}
+              value={`${((state.today.winRate ?? 0) * 100).toFixed(1)}%`}
               icon={Percent}
-              variant={state.today.winRate >= 0.5 ? "success" : "danger"}
+              variant={(state.today.winRate ?? 0) >= 0.5 ? "success" : "danger"}
             />
             <StatCard
               title="Profit Factor"
-              value={state.today.profitFactor === Infinity ? "∞" : state.today.profitFactor.toFixed(2)}
+              value={state.today.profitFactor == null ? "-" : state.today.profitFactor === Infinity ? "∞" : state.today.profitFactor.toFixed(2)}
               icon={TrendingUp}
-              variant={state.today.profitFactor >= 1 ? "success" : "danger"}
+              variant={(state.today.profitFactor ?? 0) >= 1 ? "success" : "danger"}
             />
             <StatCard
               title="Avg Win"
-              value={`+$${state.today.avgWin.toFixed(2)}`}
+              value={`+$${(state.today.avgWin ?? 0).toFixed(2)}`}
               icon={TrendingUp}
               variant="success"
             />
             <StatCard
               title="Avg Loss"
-              value={`-$${state.today.avgLoss.toFixed(2)}`}
+              value={`-$${(state.today.avgLoss ?? 0).toFixed(2)}`}
               icon={TrendingDown}
               variant="danger"
             />
