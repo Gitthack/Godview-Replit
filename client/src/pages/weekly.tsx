@@ -102,55 +102,50 @@ export default function Weekly() {
         </Select>
       </div>
 
-      {/* Live P&L Dashboard - All Systems */}
+      {/* Live P&L Dashboard - All Systems Horizontal */}
       <Card className="mb-4">
-        <CardHeader className="py-3">
+        <CardHeader className="py-2 px-3">
           <CardTitle className="text-sm flex items-center gap-2">
             <Activity className="w-4 h-4" />
             Live P&L Dashboard
           </CardTitle>
         </CardHeader>
-        <CardContent className="pb-3">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <SystemPnlCard 
+        <CardContent className="px-3 pb-3">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+            <PnlItem 
               name="InTeL" 
-              icon={Wallet}
               pnl={intelPnl}
-              unrealized={intelState?.unrealizedPnl ?? 0}
+              equity={intelState?.equity ?? 0}
+              hasUnrealized={(intelState?.unrealizedPnl ?? 0) !== 0}
             />
-            <SystemPnlCard 
+            <div className="h-6 w-px bg-border hidden sm:block" />
+            <PnlItem 
               name="Paper Ready" 
-              icon={Target}
               pnl={readyPnl}
-              unrealized={readyState?.unrealizedPnl ?? 0}
+              equity={readyState?.equity ?? 0}
+              hasUnrealized={(readyState?.unrealizedPnl ?? 0) !== 0}
             />
-            <SystemPnlCard 
+            <div className="h-6 w-px bg-border hidden sm:block" />
+            <PnlItem 
               name="Paper Bi" 
-              icon={ArrowUpDown}
               pnl={biPnl}
-              unrealized={biState?.unrealizedPnl ?? 0}
+              equity={biState?.equity ?? 0}
+              hasUnrealized={(biState?.unrealizedPnl ?? 0) !== 0}
             />
-            <SystemPnlCard 
+            <div className="h-6 w-px bg-border hidden sm:block" />
+            <PnlItem 
               name="Short Lab" 
-              icon={Beaker}
               pnl={shortPnl}
-              unrealized={shortLabState?.unrealizedPnl ?? 0}
+              equity={shortLabState?.equity ?? 0}
+              hasUnrealized={(shortLabState?.unrealizedPnl ?? 0) !== 0}
             />
-            <Card className={totalPnl >= 0 ? "bg-emerald-500/10 border-emerald-500/30" : "bg-red-500/10 border-red-500/30"}>
-              <CardContent className="p-3">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 rounded-md bg-transparent">
-                    <DollarSign className={`w-4 h-4 ${totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}`} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10px] text-muted-foreground">Total P&L</div>
-                    <div className={`text-sm font-bold font-mono ${totalPnl >= 0 ? "text-emerald-400 heartbeat-profit" : "text-red-400 heartbeat-loss"}`}>
-                      {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+            <div className="h-6 w-px bg-border hidden sm:block" />
+            <div className="flex flex-col">
+              <span className="text-[10px] text-muted-foreground">Total P&L</span>
+              <span className={`text-sm font-bold font-mono ${totalPnl >= 0 ? "text-emerald-400 heartbeat-profit" : "text-red-400 heartbeat-loss"}`}>
+                {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
+              </span>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -345,31 +340,26 @@ function StatCard({ title, value, icon: Icon, variant = "default", isLive }: {
   );
 }
 
-function SystemPnlCard({ name, icon: Icon, pnl, unrealized }: {
+function PnlItem({ name, pnl, equity, hasUnrealized }: {
   name: string;
-  icon: React.ComponentType<{ className?: string }>;
   pnl: number;
-  unrealized: number;
+  equity: number;
+  hasUnrealized: boolean;
 }) {
-  const hasUnrealized = unrealized !== 0;
   const heartbeatClass = hasUnrealized ? (pnl >= 0 ? "heartbeat-profit" : "heartbeat-loss") : "";
 
   return (
-    <Card className={pnl >= 0 ? "bg-emerald-500/10 border-emerald-500/20" : "bg-red-500/10 border-red-500/20"}>
-      <CardContent className="p-3">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-md bg-transparent">
-            <Icon className={`w-4 h-4 ${pnl >= 0 ? "text-emerald-400" : "text-red-400"}`} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] text-muted-foreground truncate">{name}</div>
-            <div className={`text-sm font-bold font-mono ${pnl >= 0 ? "text-emerald-400" : "text-red-400"} ${heartbeatClass}`}>
-              {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}
-            </div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <div className="flex flex-col">
+      <span className="text-[10px] text-muted-foreground">{name}</span>
+      <div className="flex items-baseline gap-1.5">
+        <span className={`text-sm font-bold font-mono ${pnl >= 0 ? "text-emerald-400" : "text-red-400"} ${heartbeatClass}`}>
+          {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}
+        </span>
+        <span className="text-[10px] text-muted-foreground">
+          (${equity.toFixed(0)})
+        </span>
+      </div>
+    </div>
   );
 }
 
