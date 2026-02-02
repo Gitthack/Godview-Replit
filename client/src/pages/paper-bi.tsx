@@ -564,11 +564,13 @@ export default function PaperBi() {
         </CardHeader>
         <CardContent>
           {state?.positions && state.positions.length > 0 ? (
-            <div className="space-y-3">
-              {state.positions.map((position, index) => (
-                <PositionCard key={`pos-${position.id}-${index}`} position={position} />
-              ))}
-            </div>
+            <ScrollArea className="h-[300px]">
+              <div className="space-y-3 pr-4">
+                {state.positions.map((position, index) => (
+                  <PositionCard key={`pos-${position.id}-${index}`} position={position} />
+                ))}
+              </div>
+            </ScrollArea>
           ) : (
             <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
               <ArrowUpDown className="w-8 h-8 mb-2" />
