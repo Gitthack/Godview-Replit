@@ -765,5 +765,84 @@ export async function registerRoutes(
     }
   });
 
+  // Strategy Optimizer API endpoints
+  const { 
+    generateJobId, 
+    getJob, 
+    getAllJobs, 
+    startOptimizationJob, 
+    registerSSEClient 
+  } = await import("./optimizer/optimizer-runner");
+  const { optimizerJobRequestSchema } = await import("@shared/schema");
+
+  app.post("/api/optimizer/start", async (req, res) => {
+    try {
+      const parseResult = optimizerJobRequestSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return res.status(400).json({ error: parseResult.error.message });
+      }
+      
+      const jobId = generateJobId();
+      await startOptimizationJob(jobId, parseResult.data);
+      
+      res.json({ jobId, status: "started" });
+    } catch (error: any) {
+      console.error("Error starting optimizer job:", error);
+      res.status(500).json({ error: error.message || "Failed to start optimizer" });
+    }
+  });
+
+  app.get("/api/optimizer/status/:jobId", async (req, res) => {
+    try {
+      const job = getJob(req.params.jobId);
+      if (!job) {
+        return res.status(404).json({ error: "Job not found" });
+      }
+      res.json(job);
+    } catch (error: any) {
+      console.error("Error getting optimizer status:", error);
+      res.status(500).json({ error: error.message || "Failed to get status" });
+    }
+  });
+
+  app.get("/api/optimizer/jobs", async (req, res) => {
+    try {
+      const jobs = getAllJobs();
+      res.json(jobs);
+    } catch (error: any) {
+      console.error("Error listing optimizer jobs:", error);
+      res.status(500).json({ error: error.message || "Failed to list jobs" });
+    }
+  });
+
+  app.get("/api/optimizer/stream/:jobId", async (req, res) => {
+    try {
+      const jobId = req.params.jobId;
+      const job = getJob(jobId);
+      
+      if (!job) {
+        return res.status(404).json({ error: "Job not found" });
+      }
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.flushHeaders();
+
+      registerSSEClient(jobId, res);
+
+      res.write(`data: ${JSON.stringify({ 
+        jobId, 
+        progress: job.progress, 
+        stage: job.stage, 
+        log: "Connected to stream" 
+      })}\n\n`);
+
+    } catch (error: any) {
+      console.error("Error setting up optimizer stream:", error);
+      res.status(500).json({ error: error.message || "Failed to setup stream" });
+    }
+  });
+
   return httpServer;
 }
