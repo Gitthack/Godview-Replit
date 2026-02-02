@@ -699,3 +699,87 @@ export interface ShortLabState {
   settings: ShortLabSettings;
   regimes: Record<string, BiRegimeInfo>;
 }
+
+// Daily P&L Dashboard types
+export interface EquitySnapshot {
+  t: number;
+  equity: number;
+  cash: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  fees: number;
+  grossNotional: number;
+}
+
+export interface DailyAccountInfo {
+  id: string;
+  equity: number;
+  cash: number;
+  unrealized: number;
+  realized: number;
+  fees: number;
+  autoEnabled: boolean;
+}
+
+export interface DailyStats {
+  startEquity: number;
+  endEquity: number;
+  pnlRealized: number;
+  pnlUnrealized: number;
+  fees: number;
+  returnPct: number;
+  drawdownNowPct: number;
+  drawdownMaxPct: number;
+  grossNotional: number;
+  netExposure: number;
+  leverageUsed: number;
+  concentrationTop1Pct: number;
+  concentrationTop3Pct: number;
+  tradesCount: number;
+  winRate: number;
+  profitFactor: number;
+  avgWin: number;
+  avgLoss: number;
+  feesRatio: number;
+  consecutiveLosses: number;
+  topWinners: { symbol: string; pnl: number }[];
+  topLosers: { symbol: string; pnl: number }[];
+}
+
+export interface DailyPosition {
+  symbol: string;
+  side: string;
+  entry: number;
+  mark: number;
+  notional: number;
+  marginUsed: number;
+  leverage: number;
+  uPnl: number;
+}
+
+export interface DailyState {
+  dayKey: string;
+  timezone: string;
+  account: DailyAccountInfo;
+  today: DailyStats;
+  equityCurve: EquitySnapshot[];
+  positions: DailyPosition[];
+  trades: Trade[];
+}
+
+// Equity snapshots table
+export const equitySnapshots = pgTable("equity_snapshots", {
+  id: serial("id").primaryKey(),
+  account: text("account").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
+  dayKey: text("day_key").notNull(),
+  equity: real("equity").notNull(),
+  cash: real("cash").notNull(),
+  unrealizedPnl: real("unrealized_pnl").notNull(),
+  realizedPnl: real("realized_pnl").notNull(),
+  fees: real("fees").notNull(),
+  grossNotional: real("gross_notional").notNull(),
+});
+
+export const insertEquitySnapshotSchema = createInsertSchema(equitySnapshots).omit({ id: true });
+export type InsertEquitySnapshot = z.infer<typeof insertEquitySnapshotSchema>;

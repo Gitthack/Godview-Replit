@@ -22,9 +22,13 @@ Preferred communication style: Simple, everyday language.
 - **Styling**: Tailwind CSS with CSS variables for theming (dark trading theme)
 - **Charts**: TradingView lightweight-charts loaded via CDN for candlestick visualization
 
-The frontend consists of two main pages:
+The frontend consists of the following pages:
 1. **Watchlist**: Displays top movers with signal indicators, click-to-view chart modals
-2. **Paper Account**: Shows simulated portfolio, positions, trades, and P&L
+2. **InTeL (Paper Account)**: Main paper trading with 5x leverage, $10K capital
+3. **Paper Ready**: 20x leverage, $1K capital paper trading
+4. **Paper Bi**: 15x bidirectional (long/short) paper trading
+5. **Short Lab**: Short-only paper trading for testing short strategies
+6. **Daily P&L Dashboard**: Real-time daily performance monitoring across all accounts
 
 ### Backend Architecture
 - **Runtime**: Node.js with Express 5
@@ -99,6 +103,34 @@ Position tracking includes:
 - **Schema**: Defined in `shared/schema.ts` using Zod for validation
 - **Migrations**: Managed via `drizzle-kit push`
 - **Current State**: Schema primarily defines TypeScript types; paper trading state is in-memory
+- **Equity Snapshots**: `equity_snapshots` table stores periodic snapshots (every 30s) for daily P&L calculations
+
+### Daily P&L Dashboard
+The Daily P&L Dashboard (`/daily`) provides real-time monitoring of all paper trading accounts:
+
+**Key Metrics (10 MVP items):**
+1. Today P&L (Realized + Unrealized + Fees)
+2. Today Return % ((EndEquity - StartEquity) / StartEquity)
+3. Intraday Equity Curve (30-second snapshots)
+4. Drawdown (Current & Max for the day)
+5. Gross Notional (sum of absolute position values)
+6. Net Exposure (long - short notional)
+7. Leverage Used (grossNotional / equity)
+8. Concentration (Top1 / Top3 position percentages)
+9. Trade Quality (count, win rate, profit factor, avg win/loss, fees ratio)
+10. Top Winners/Losers (by symbol)
+
+**Time Zone:** Asia/Kuala_Lumpur (UTC+8)
+
+**Risk Alerts:**
+- Max Drawdown >= 5% (configurable) - Red alert
+- Consecutive Losses >= 3 - Orange alert
+- Fees Ratio >= 15% - Trading too frequently alert
+
+**API Endpoints:**
+- `GET /api/daily/days` - List recent 14 days
+- `GET /api/daily/state?account=X&day=YYYY-MM-DD` - Daily statistics
+- `POST /api/daily/toggle?account=X` - Pause/Resume auto trading
 
 ### Build System
 - Development: `tsx` for direct TypeScript execution with Vite dev server

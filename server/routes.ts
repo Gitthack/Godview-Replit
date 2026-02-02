@@ -8,6 +8,7 @@ import { paperReadyEngine } from "./paper-ready";
 import { paperBiEngine } from "./paper-bi";
 import { shortLabEngine } from "./shortlab";
 import { paperSettingsSchema } from "@shared/schema";
+import { startSnapshotRecording, getRecentDays, getDailyState, toggleAutoTrading } from "./daily";
 import type { TopMover, KlineData, Kline, RegimeInfo, SignalColor } from "@shared/schema";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
@@ -726,6 +727,43 @@ export async function registerRoutes(
       console.error("Error in position kline interval:", err);
     }
   }, 10000);
+
+  // Start equity snapshot recording for daily dashboard
+  startSnapshotRecording();
+
+  // Daily P&L Dashboard API endpoints
+  app.get("/api/daily/days", async (req, res) => {
+    try {
+      const days = await getRecentDays(14);
+      res.json(days);
+    } catch (error) {
+      console.error("Error getting daily days:", error);
+      res.status(500).json({ error: "Failed to get days" });
+    }
+  });
+
+  app.get("/api/daily/state", async (req, res) => {
+    try {
+      const account = (req.query.account as string) || "paper";
+      const day = req.query.day as string | undefined;
+      const state = await getDailyState(account, day);
+      res.json(state);
+    } catch (error) {
+      console.error("Error getting daily state:", error);
+      res.status(500).json({ error: "Failed to get daily state" });
+    }
+  });
+
+  app.post("/api/daily/toggle", async (req, res) => {
+    try {
+      const account = (req.query.account as string) || "paper";
+      const result = await toggleAutoTrading(account);
+      res.json(result);
+    } catch (error) {
+      console.error("Error toggling auto trading:", error);
+      res.status(500).json({ error: "Failed to toggle auto trading" });
+    }
+  });
 
   return httpServer;
 }

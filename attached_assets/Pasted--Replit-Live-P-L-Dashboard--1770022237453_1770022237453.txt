@@ -1,0 +1,111 @@
+你是资深全栈 + 量化工程师。请在我现有的 Replit 项目里新增一个“每日 Live P&L Dashboard”页面（只做展示与风控提醒，不下真实单，所有交易均为模拟）。这个页面用于实时查看“今天”的收益、回撤、敞口、费用、交易质量、以及按策略/币种归因，并提供一键 Pause/Resume Auto 的控制。
+
+========================
+1) 新页面
+========================
+- 页面名：Daily Live P&L
+- 路径：/daily.html
+- 新增文件：
+  - /public/daily.html
+  - /public/daily.js
+- 所有页面顶部导航新增链接：Daily Live P&L -> /daily.html
+- UI 顶部必须有醒目提示：SIMULATION ONLY（纯模拟）
+
+========================
+2) 时间口径（很重要）
+========================
+- “今日”按 Asia/Kuala_Lumpur 时区的自然日（00:00:00 ~ 23:59:59）
+- 后端需要一个统一的 dayKey（YYYY-MM-DD）用于过滤 trades/equity snapshots
+- 若时区处理复杂，可使用服务器时间并固定 UTC+8（但必须在页面注明口径）
+
+========================
+3) Dashboard 展示内容（MVP 必须包含这 10 项）
+========================
+A) 今日收益与权益
+1) Today P&L：Realized / Unrealized / Fees（USDT）
+2) Today Return %： (EndEquityToday - StartEquityToday) / StartEquityToday
+3) Intraday Equity Curve：今天的权益曲线（折线图）
+4) Drawdown：当前回撤 & 今日最大回撤（% 与 USDT）
+
+B) 风险暴露
+5) Gross Notional（总名义敞口）：sum(|notional|)
+6) Net Exposure（净敞口）：longNotional - shortNotional
+7) Leverage Used：grossNotional / equity
+8) Concentration：Top1 / Top3 仓位占比（%）
+
+C) 交易质量
+9) Trades Today：交易次数、胜率、Profit Factor、平均赢/平均输、feesRatio=fees/(abs(realized)+abs(unrealized)+1)
+10) Top Winners/Losers Today：按 symbol 列出 Top3 盈利与 Top3 亏损（以 realized+unrealized 为准）
+
+========================
+4) 风控提醒与控制（必须）
+========================
+- 页面提供阈值输入（可选默认即可）并显示提醒：
+  - 今日最大回撤 >= X%（默认 5%） -> 显示红色警报
+  - 连续亏损笔数 >= N（默认 3） -> 显示橙色提醒
+  - feesRatio >= Y（默认 0.15） -> 提醒“交易过频”
+- 控制按钮：
+  - Pause/Resume Auto Trading：调用你现有的 toggle 接口（对当前选择的账户）
+说明：dashboard 默认监控“当前正在使用的策略账户”。如果项目里存在多个账户（paper / ready / shortlab 等），请在 daily 页面顶部加一个 Account Selector 下拉框：
+- Paper Account
+- Ready Auto
+- Short Lab
+- Auto Bi (如存在)
+选择后 dashboard 就展示该账户的“今日”统计，并且 Pause/Resume 操作作用于该账户。
+
+========================
+5) 后端 API（必须）
+========================
+新增 endpoints：
+- GET /api/daily/state?account=paper&day=YYYY-MM-DD
+  返回今日汇总 + 当前账户状态 + intraday 曲线点
+- GET /api/daily/days
+  返回最近 14 天 dayKey 列表（用于下拉选择）
+- POST /api/daily/toggle?account=paper
+  复用/转发到对应账户的 toggleAuto（若你已有 /api/paper/toggle 等）
+
+/api/daily/state 返回结构建议：
+{
+  dayKey, timezone,
+  account: { id, equity, cash, unrealized, realized, fees, autoEnabled },
+  today: {
+    startEquity, endEquity, pnlRealized, pnlUnrealized, fees, returnPct,
+    drawdownNowPct, drawdownMaxPct,
+    grossNotional, netExposure, leverageUsed,
+    concentrationTop1Pct, concentrationTop3Pct,
+    tradesCount, winRate, profitFactor, avgWin, avgLoss, feesRatio,
+    topWinners:[{symbol,pnl}], topLosers:[{symbol,pnl}]
+  },
+  equityCurve:[{t,equity}],
+  positions:[{symbol,side,entry,mark,notional,marginUsed,leverage,uPnl}],
+  trades:[...] // 今日 trades（可限制前 200 条）
+}
+
+========================
+6) 数据来源与持久化（必须）
+========================
+- 必须基于你现有的 paper trades log 与 equity snapshots 来计算。
+- 若你目前没有 equity snapshots：请在 paper engine 每 30 秒记录一次 snapshot（t,equity,cash,unrealized,realized,fees,grossNotional），写入该账户的持久化文件（例如 /data/paper.json 内新增 snapshots 数组）。
+- 计算 intraday equity curve 直接用 snapshots 过滤 today 的点。
+
+========================
+7) 前端实现（必须）
+========================
+- daily.html：卡片区 + 表格区 + 图表区
+- daily.js：
+  - 每 3~5 秒拉取 /api/daily/state（带 account 与 dayKey）
+  - 画权益曲线：优先使用原生 canvas 或轻量绘图库（尽量不要引入复杂依赖）
+  - Top winners/losers、positions、trade log 用表格展示
+  - 风控提醒根据阈值动态变色
+- 必须做最小 DOM 更新，避免闪烁
+
+========================
+8) 工程交付（必须）
+========================
+- 新增 /public/daily.html、/public/daily.js
+- 修改 server.js：新增静态路由与 /api/daily/* 路由；并接入各账户的数据读取
+- 若需要：修改 /src/paper.js（或各账户引擎）增加 snapshots 记录
+- 修改导航栏：所有页面新增 Daily Live P&L 链接
+- 更新 README：说明 daily dashboard 的指标口径、时区、如何切换账户
+
+现在开始实现，并输出所有新增/修改文件的完整内容（不是片段），保证 `npm start` 可运行。所有交易为模拟。
