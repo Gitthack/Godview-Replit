@@ -36,7 +36,7 @@ export function Navigation() {
                 data-testid="nav-paper-account"
               >
                 <Wallet className="w-4 h-4" />
-                <span className="hidden sm:inline">Paper Account</span>
+                <span className="hidden sm:inline">InTeL</span>
               </Button>
             </Link>
             <Link href="/paper-ready">

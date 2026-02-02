@@ -298,7 +298,7 @@ function SettingsDialog({ currentSettings, onSave }: { currentSettings?: PaperSe
       </DialogTrigger>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Paper Trading Settings</DialogTitle>
+          <DialogTitle>InTeL Settings</DialogTitle>
           <DialogDescription>Configure your paper trading parameters</DialogDescription>
         </DialogHeader>
         
@@ -514,7 +514,7 @@ export default function PaperAccount() {
       <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Paper Trading Account</h1>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">InTeL</h1>
             <p className="text-xs sm:text-sm text-muted-foreground">
               Auto signal entries with Exit Plan (TP1/TP2/Runner/Stall)
             </p>
