@@ -110,28 +110,33 @@ interface ShortLabState {
   regimes: Record<string, BiRegimeInfo>;
 }
 
-function StatCard({ title, value, icon: Icon, trend, suffix, isLive }: { 
+function StatCard({ title, value, icon: Icon, variant = "default", testId, isLive }: { 
   title: string; 
-  value: string; 
-  icon: any; 
-  trend?: "up" | "down" | "neutral";
-  suffix?: string;
+  value: React.ReactNode; 
+  icon: React.ComponentType<{ className?: string }>;
+  variant?: "default" | "success" | "danger" | "warning";
+  testId?: string;
   isLive?: boolean;
 }) {
-  const trendColor = trend === "up" ? "text-emerald-400" : trend === "down" ? "text-red-400" : "text-muted-foreground";
-  const heartbeatClass = isLive ? (trend === "up" ? "heartbeat-profit" : trend === "down" ? "heartbeat-loss" : "") : "";
+  const variants = {
+    default: "bg-card",
+    success: "bg-emerald-500/10 border-emerald-500/20",
+    danger: "bg-red-500/10 border-red-500/20",
+    warning: "bg-yellow-500/10 border-yellow-500/20",
+  };
+  const heartbeatClass = isLive ? (variant === "success" ? "heartbeat-profit" : variant === "danger" ? "heartbeat-loss" : "") : "";
+
   return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs text-muted-foreground truncate">{title}</p>
-            <p className={`text-lg font-bold font-mono ${trendColor} ${heartbeatClass} truncate`}>
-              {value}
-              {suffix && <span className="text-xs ml-1 opacity-70">{suffix}</span>}
-            </p>
+    <Card className={variants[variant]} data-testid={testId}>
+      <CardContent className="p-3 sm:p-4">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className={`p-1.5 sm:p-2 rounded-md ${variant === "default" ? "bg-muted" : "bg-transparent"}`}>
+            <Icon className={`w-4 h-4 sm:w-5 sm:h-5 ${variant === "success" ? "text-emerald-400" : variant === "danger" ? "text-red-400" : variant === "warning" ? "text-yellow-400" : "text-muted-foreground"}`} />
           </div>
-          <Icon className={`h-5 w-5 flex-shrink-0 ${trendColor}`} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] sm:text-xs text-muted-foreground truncate">{title}</div>
+            <div className={`text-sm sm:text-lg font-bold font-mono truncate ${heartbeatClass}`}>{value}</div>
+          </div>
         </div>
       </CardContent>
     </Card>
@@ -707,33 +712,32 @@ export default function ShortLabPage() {
           title="Equity"
           value={`$${equity.toFixed(2)}`}
           icon={DollarSign}
-          trend={equity > (state.settings?.initialEquityUSDT ?? 1000) ? "up" : equity < (state.settings?.initialEquityUSDT ?? 1000) ? "down" : "neutral"}
+          variant={equity >= (state.settings?.initialEquityUSDT ?? 1000) ? "success" : "danger"}
         />
         <StatCard
           title="Cash"
           value={`$${cash.toFixed(2)}`}
           icon={DollarSign}
-          trend="neutral"
+          variant="default"
         />
         <StatCard
           title="Unrealized"
           value={`${unrealizedPnl >= 0 ? "+" : ""}$${unrealizedPnl.toFixed(2)}`}
           icon={TrendingDown}
-          trend={unrealizedPnl > 0 ? "up" : unrealizedPnl < 0 ? "down" : "neutral"}
+          variant={unrealizedPnl >= 0 ? "success" : "danger"}
           isLive={unrealizedPnl !== 0}
         />
         <StatCard
           title="Realized"
           value={`${realizedPnl >= 0 ? "+" : ""}$${realizedPnl.toFixed(2)}`}
           icon={TrendingDown}
-          trend={realizedPnl > 0 ? "up" : realizedPnl < 0 ? "down" : "neutral"}
+          variant={realizedPnl >= 0 ? "success" : "danger"}
         />
         <StatCard
           title="Win Rate"
-          value={`${(winRate * 100).toFixed(1)}%`}
+          value={<>{(winRate * 100).toFixed(1)}% <span className="text-xs opacity-70">({state.winningTrades ?? 0}/{state.totalTrades ?? 0})</span></>}
           icon={Percent}
-          trend={winRate >= 0.5 ? "up" : "down"}
-          suffix={`(${state.winningTrades ?? 0}/${state.totalTrades ?? 0})`}
+          variant={winRate >= 0.5 ? "success" : "danger"}
         />
       </div>
 
