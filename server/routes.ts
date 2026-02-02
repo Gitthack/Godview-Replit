@@ -10,6 +10,16 @@ import { shortLabEngine } from "./shortlab";
 import { paperSettingsSchema } from "@shared/schema";
 import { startSnapshotRecording, getRecentDays, getDailyState, toggleAutoTrading } from "./daily";
 import type { TopMover, KlineData, Kline, RegimeInfo, SignalColor } from "@shared/schema";
+import { 
+  initializeAutoDeploy, 
+  setAdoptedParamsRef, 
+  getAutoDeployState, 
+  toggleAutoDeploy, 
+  evaluate as evaluateAutoDeploy, 
+  revert as revertAutoDeploy, 
+  updateThresholds,
+  getIntelRuntime
+} from "./autodeploy";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
 let signalProcessInterval: ReturnType<typeof setInterval> | null = null;
@@ -845,6 +855,9 @@ export async function registerRoutes(
   });
 
   const adoptedParams: { LONG: any; SHORT: any } = { LONG: null, SHORT: null };
+  
+  initializeAutoDeploy();
+  setAdoptedParamsRef(adoptedParams);
 
   app.post("/api/optimizer/adopt", async (req, res) => {
     try {
@@ -871,6 +884,71 @@ export async function registerRoutes(
 
   app.get("/api/optimizer/adopted", async (req, res) => {
     res.json(adoptedParams);
+  });
+
+  app.get("/api/autodeploy/state", async (req, res) => {
+    try {
+      const state = getAutoDeployState();
+      res.json(state);
+    } catch (error: any) {
+      console.error("Error getting autodeploy state:", error);
+      res.status(500).json({ error: error.message || "Failed to get state" });
+    }
+  });
+
+  app.post("/api/autodeploy/toggle", async (req, res) => {
+    try {
+      const { enabled } = req.body;
+      if (typeof enabled !== "boolean") {
+        return res.status(400).json({ error: "enabled must be a boolean" });
+      }
+      const state = toggleAutoDeploy(enabled);
+      res.json(state);
+    } catch (error: any) {
+      console.error("Error toggling autodeploy:", error);
+      res.status(500).json({ error: error.message || "Failed to toggle" });
+    }
+  });
+
+  app.post("/api/autodeploy/evaluate", async (req, res) => {
+    try {
+      const state = evaluateAutoDeploy();
+      res.json(state);
+    } catch (error: any) {
+      console.error("Error evaluating autodeploy:", error);
+      res.status(500).json({ error: error.message || "Failed to evaluate" });
+    }
+  });
+
+  app.post("/api/autodeploy/revert", async (req, res) => {
+    try {
+      const state = revertAutoDeploy();
+      res.json(state);
+    } catch (error: any) {
+      console.error("Error reverting autodeploy:", error);
+      res.status(500).json({ error: error.message || "Failed to revert" });
+    }
+  });
+
+  app.post("/api/autodeploy/thresholds", async (req, res) => {
+    try {
+      const { winRateMin, tradesMin, maxDDMax, feesRatioMax, scoreMin } = req.body;
+      const state = updateThresholds({ winRateMin, tradesMin, maxDDMax, feesRatioMax, scoreMin });
+      res.json(state);
+    } catch (error: any) {
+      console.error("Error updating thresholds:", error);
+      res.status(500).json({ error: error.message || "Failed to update thresholds" });
+    }
+  });
+
+  app.get("/api/autodeploy/runtime", async (req, res) => {
+    try {
+      const runtime = getIntelRuntime();
+      res.json(runtime);
+    } catch (error: any) {
+      console.error("Error getting runtime params:", error);
+      res.status(500).json({ error: error.message || "Failed to get runtime" });
+    }
   });
 
   return httpServer;

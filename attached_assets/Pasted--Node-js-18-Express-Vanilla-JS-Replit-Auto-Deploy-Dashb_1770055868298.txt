@@ -1,0 +1,177 @@
+你是资深全栈工程师（Node.js 18 + Express + Vanilla JS）。请在我现有 Replit 项目里新增一个“Auto Deploy Dashboard”页面：当 Strategy Optimizer 的回测结果里，某个策略（LONG 或 SHORT）满足 winRate >= 50%（并且通过基本风控门槛），系统自动把它设为 “Active Strategy”，并在 dashboard 上实时展示当前启用的策略、参数、回测指标、以及运行状态。注意：只自动“启用模拟策略”（paper trading），不触发任何真实交易。并且不得影响其他页面默认策略，除非该页面上的 Auto-Deploy 开关被打开。
+
+========================
+0) 硬性约束（必须）
+========================
+1) 不改现有交易逻辑：信号判定/开平仓/exit/pnl 计算都不动。
+2) 不影响其他页面：默认 Auto-Deploy = OFF。除非用户在新页面手动打开开关，否则任何策略不自动切换。
+3) 自动上策略只作用于 InTeL 命名空间：写入 intelSettings.autoDeploy.*，不得覆盖全局 config 或其他页面 settings。
+4) 所有交易均为模拟（paper）。不接真实下单接口。
+5) 需要可回滚：一键 revert 回“无部署状态”。
+
+========================
+1) 新页面
+========================
+新增页面：
+- 名称：Auto Deploy
+- 路径：/autodeploy.html
+新增文件：
+- /public/autodeploy.html
+- /public/autodeploy.js
+- (可选) /public/autodeploy.css
+顶部导航加入入口：Auto Deploy -> /autodeploy.html
+页面顶部必须标注：SIMULATION ONLY
+
+========================
+2) Auto-Deploy 的核心逻辑（必须）
+========================
+Auto-Deploy 依赖 Optimizer 的结果（来自 intelSettings.optimizer.longWinner / shortWinner 或 optimizer job result）。
+规则如下：
+
+2.1 触发条件（必须同时满足）
+- winRate >= 0.50
+- tradesTotal >= 20
+- maxDDPct <= 30%
+- feesRatio <= 0.30
+- score（如存在） >= 0（可选门槛，默认启用）
+
+2.2 选择策略（LONG 与 SHORT 分开）
+- LONG：如果 longWinner 满足条件 -> 可部署 longActive
+- SHORT：如果 shortWinner 满足条件 -> 可部署 shortActive
+- 两者都满足：允许同时部署（但仍是 paper；具体由 InTeL 页面是否支持双向决定）
+- 如果你当前 InTeL 只支持 LONG（或 SHORT），也要允许只部署对应一边
+
+2.3 部署行为（只写 settings，不动策略代码）
+写入：
+intelSettings.autoDeploy = {
+  enabled: boolean,
+  thresholds: { winRateMin:0.5, tradesMin:20, maxDDMax:0.30, feesRatioMax:0.30 },
+  active: {
+    long?: { params, metrics, source:"optimizer", adoptedAt, versionId },
+    short?: { params, metrics, source:"optimizer", adoptedAt, versionId }
+  },
+  history: [ {side, params, metrics, adoptedAt, versionId} ],
+  lastEvaluatedAt
+}
+
+并且将 “Active 策略参数”同步到 InTeL 专用运行参数区（不影响其他页面）：
+- intelSettings.runtime.longParams
+- intelSettings.runtime.shortParams
+（如果你已有 intelSettings.exitPlan / intelSettings.entryFilter，则写入对应字段；若没有，则新建 runtime 命名空间，InTeL 在运行时优先读取 runtime。）
+
+注意：除非 InTeL 引擎本来就会读取 intelSettings，否则你只需要把写入做好；不允许为了自动部署去改引擎逻辑。
+
+========================
+3) 后端 API（必须）
+========================
+新增 endpoints：
+
+A) GET /api/autodeploy/state
+返回：
+{
+  enabled,
+  thresholds,
+  optimizerWinners: { longWinner?, shortWinner? },
+  eligible: { long: boolean, short: boolean, reasons: {...} },
+  active: { long?, short? },
+  history: [...]
+}
+
+B) POST /api/autodeploy/toggle
+请求体：{ enabled: true/false }
+行为：开启/关闭 autoDeploy（默认 false）
+
+C) POST /api/autodeploy/evaluate
+行为：
+- 读取 intelSettings.optimizer.longWinner/shortWinner
+- 按触发条件判断 eligible
+- 若 enabled=true 且 eligible=true：写入 active + runtime（部署）
+- 若 enabled=true 且不 eligible：不部署，但记录 lastEvaluatedAt 与原因
+返回：最新 state
+
+D) POST /api/autodeploy/revert
+行为：
+- 清空 intelSettings.autoDeploy.active 与 intelSettings.runtime（不删 history）
+- 返回最新 state
+
+E) POST /api/autodeploy/thresholds
+请求体：{ winRateMin, tradesMin, maxDDMax, feesRatioMax, scoreMin? }
+行为：保存阈值到 intelSettings.autoDeploy.thresholds
+
+实现要求：
+- settings 读写复用你项目现有的 settings 存储方式（/data/settings.json 或 /api/settings）
+- 所有写入必须“merge”到 intelSettings，不覆盖其他字段
+
+========================
+4) 自动评估频率（必须）
+========================
+- 当 enabled=true 时：
+  - 每 60 秒自动调用一次 evaluate（后端定时器）
+  - 或者在 optimizer 完成并写入 winner 时，触发一次 evaluate（若你有事件钩子就做）
+- 即使 enabled=false，也允许用户手动点击 “Evaluate Now”
+
+========================
+5) 前端 UI（必须）
+========================
+页面内容（卡片化）：
+
+Card 1：Auto-Deploy Control
+- Toggle（ON/OFF）
+- Evaluate Now 按钮
+- Revert 按钮
+- Last evaluated time
+
+Card 2：Thresholds
+- winRateMin（默认 0.50）
+- tradesMin（默认 20）
+- maxDDMax（默认 0.30）
+- feesRatioMax（默认 0.30）
+- (可选) scoreMin
+- Save thresholds
+
+Card 3：Optimizer Winners Snapshot
+- Long Winner metrics + params（可折叠展开 JSON）
+- Short Winner metrics + params
+
+Card 4：Eligibility
+- Long eligible? ✅/❌ + 不通过原因
+- Short eligible? ✅/❌ + 不通过原因
+
+Card 5：Active Strategy
+- 当前部署的 long/short（如果有）
+- deployedAt、versionId
+- 一个显眼的 badge：ACTIVE / INACTIVE
+
+Card 6：Deployment History
+- 最近 20 条部署记录（side、winRate、DD、trades、deployedAt）
+
+轮询：
+- 前端每 5~10 秒 GET /api/autodeploy/state 刷新
+- enabled=true 时在 UI 上显示 “Auto evaluating every 60s”
+
+========================
+6) 版本与安全（必须）
+========================
+- 每次部署生成 versionId（时间戳+hash）
+- 部署写入 history，保留可追溯
+- 如果 winner 的 adoptedAt 比当前 active 更旧，不允许覆盖（防止回滚到旧策略）
+- 如果两个 job 同时完成，按 adoptedAt 新的优先
+
+========================
+7) 交付（必须输出完整文件）
+========================
+请输出新增/修改的所有文件完整内容：
+- /public/autodeploy.html
+- /public/autodeploy.js
+- /server/routes/autodeployRoutes.js（或等价）
+- /server/autodeploy/autodeployService.js（定时 evaluate + eligibility 判断）
+- server.js 最小改动（挂路由 + 启动定时器）
+并确保 npm start 可运行。
+
+最后用简短说明告诉我：
+- 如何打开 /autodeploy.html
+- Auto-Deploy 默认是 OFF，不影响其他页面
+- 满足 winRate>=50% 等门槛才会部署
+- 写入的 settings key 路径（intelSettings.autoDeploy / intelSettings.runtime）
+
+现在开始实现并输出所有相关文件内容。
