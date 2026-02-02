@@ -791,6 +791,34 @@ export type InsertEquitySnapshot = z.infer<typeof insertEquitySnapshotSchema>;
 export type OptimizerSide = "LONG" | "SHORT";
 export type OptimizerJobStatus = "pending" | "running" | "completed" | "failed";
 export type OptimizerStage = "fetching_symbols" | "fetching_klines" | "running_backtest" | "scoring" | "done" | "error";
+export type PositionSizingMode = "RISK_PCT" | "FIXED_MARGIN";
+
+export interface AccountConfig {
+  initialEquityUSDT: number;
+  leverage: number;
+  positionSizingMode: PositionSizingMode;
+  riskPerTrade: number;
+  marginPerTradeUSDT: number;
+  maxMarginUsePct: number;
+  maxOpenPositions: number;
+}
+
+export interface BacktestTradeRecord {
+  symbol: string;
+  side: "LONG" | "SHORT";
+  openedAt: number;
+  closedAt: number;
+  entryPrice: number;
+  exitPrice: number;
+  qty: number;
+  notional: number;
+  marginUsed: number;
+  leverage: number;
+  pnlRealized: number;
+  fees: number;
+  reasonEntry: string;
+  reasonExit: string;
+}
 
 export interface LongParamsRange {
   entryMaxRSI: [number, number];
@@ -874,6 +902,7 @@ export interface OptimizerJobRequest {
   numCandidates: number;
   walkforward: WalkForwardConfig;
   includeFunding: boolean;
+  accountConfig?: AccountConfig;
 }
 
 export interface OptimizerProgress {
@@ -919,6 +948,16 @@ export interface IntelOptimizerSettings {
   presets: OptimizerPreset[];
 }
 
+export const accountConfigSchema = z.object({
+  initialEquityUSDT: z.number().min(100).max(100000).default(1000),
+  leverage: z.number().min(1).max(20).default(3),
+  positionSizingMode: z.enum(["RISK_PCT", "FIXED_MARGIN"]).default("RISK_PCT"),
+  riskPerTrade: z.number().min(0.5).max(2.5).default(1.0),
+  marginPerTradeUSDT: z.number().min(50).max(500).default(100),
+  maxMarginUsePct: z.number().min(0.5).max(1.0).default(0.9),
+  maxOpenPositions: z.number().min(1).max(5).default(1),
+});
+
 export const optimizerJobRequestSchema = z.object({
   side: z.enum(["LONG", "SHORT"]),
   days: z.number().min(7).max(180).default(60),
@@ -931,6 +970,7 @@ export const optimizerJobRequestSchema = z.object({
     stepDays: z.number().min(1).max(14).default(7),
   }),
   includeFunding: z.boolean().default(false),
+  accountConfig: accountConfigSchema.optional(),
 });
 
 export const optimizerAdoptSchema = z.object({

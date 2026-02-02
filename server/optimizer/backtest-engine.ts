@@ -2,7 +2,7 @@ import { config } from "../config";
 import { calculateEMA, calculateRSI, calculateSignal } from "../indicators";
 import { classifyRegime, checkEntryFilter } from "../strategy";
 import type { RawKline } from "../binance";
-import type { LongParams, ShortParams, BacktestMetrics, Kline } from "@shared/schema";
+import type { LongParams, ShortParams, BacktestMetrics, AccountConfig, BacktestTradeRecord } from "@shared/schema";
 
 export type { RawKline };
 
@@ -14,11 +14,15 @@ interface BacktestPosition {
   qtyRemaining: number;
   entryTime: number;
   stopLoss: number;
+  stopDistance: number;
   peakHigh: number;
   tp1Done: boolean;
   tp2Done: boolean;
   stallCount: number;
   barsHeld: number;
+  marginUsed: number;
+  notional: number;
+  reasonEntry: string;
 }
 
 interface BacktestTrade {
@@ -35,30 +39,47 @@ interface BacktestTrade {
 interface BacktestState {
   equity: number;
   cash: number;
+  marginUsed: number;
   positions: Map<string, BacktestPosition>;
   trades: BacktestTrade[];
+  tradeRecords: BacktestTradeRecord[];
   peakEquity: number;
   maxDrawdown: number;
+  skippedTrades: number;
+  config: AccountConfig;
 }
 
 const FEE_RATE = config.paper.feeRate;
-const INITIAL_EQUITY = 10000;
-const MAX_PER_POSITION = 1000;
-const LEVERAGE = 5;
+
+const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
+  initialEquityUSDT: 1000,
+  leverage: 3,
+  positionSizingMode: "RISK_PCT",
+  riskPerTrade: 1.0,
+  marginPerTradeUSDT: 100,
+  maxMarginUsePct: 0.9,
+  maxOpenPositions: 1,
+};
 
 export function runLongBacktest(
   symbolKlines: Map<string, RawKline[]>,
   params: LongParams,
   startTime: number,
-  endTime: number
+  endTime: number,
+  accountConfig?: AccountConfig
 ): BacktestMetrics {
+  const cfg = { ...DEFAULT_ACCOUNT_CONFIG, ...accountConfig };
   const state: BacktestState = {
-    equity: INITIAL_EQUITY,
-    cash: INITIAL_EQUITY,
+    equity: cfg.initialEquityUSDT,
+    cash: cfg.initialEquityUSDT,
+    marginUsed: 0,
     positions: new Map(),
     trades: [],
-    peakEquity: INITIAL_EQUITY,
+    tradeRecords: [],
+    peakEquity: cfg.initialEquityUSDT,
     maxDrawdown: 0,
+    skippedTrades: 0,
+    config: cfg,
   };
 
   const allKlines: { symbol: string; kline: RawKline; index: number }[] = [];
@@ -170,8 +191,8 @@ function processLongBar(
       state.positions.delete(symbol);
     }
   } else {
-    if (state.positions.size >= 5) return;
-    if (state.cash < MAX_PER_POSITION / LEVERAGE) return;
+    const cfg = state.config;
+    if (state.positions.size >= cfg.maxOpenPositions) return;
 
     const signal = calculateSignal(klines);
     if (signal.color !== "GREEN" && signal.color !== "YELLOW") return;
@@ -201,13 +222,36 @@ function processLongBar(
       currentBar.close * (1 - 0.02),
       currentBar.close - (2 * avgAmplitude * currentBar.close)
     );
+    const stopDistance = (currentBar.close - stopLoss) / currentBar.close;
 
-    const margin = MAX_PER_POSITION / LEVERAGE;
-    const notional = MAX_PER_POSITION;
-    const qty = notional / currentBar.close;
+    let notional: number;
+    let marginUsed: number;
+    let qty: number;
+
+    if (cfg.positionSizingMode === "RISK_PCT") {
+      const riskAmount = state.equity * (cfg.riskPerTrade / 100);
+      qty = riskAmount / (stopDistance * currentBar.close);
+      notional = qty * currentBar.close;
+      marginUsed = notional / cfg.leverage;
+    } else {
+      marginUsed = cfg.marginPerTradeUSDT;
+      notional = marginUsed * cfg.leverage;
+      qty = notional / currentBar.close;
+    }
+
+    const maxAllowedMargin = state.equity * cfg.maxMarginUsePct;
+    if (state.marginUsed + marginUsed > maxAllowedMargin) {
+      state.skippedTrades++;
+      return;
+    }
+    if (state.cash < marginUsed) {
+      state.skippedTrades++;
+      return;
+    }
+
     const fee = notional * FEE_RATE;
-
-    state.cash -= margin + fee;
+    state.cash -= marginUsed + fee;
+    state.marginUsed += marginUsed;
     
     const position: BacktestPosition = {
       symbol,
@@ -217,11 +261,15 @@ function processLongBar(
       qtyRemaining: qty,
       entryTime: currentBar.closeTime,
       stopLoss,
+      stopDistance,
       peakHigh: currentBar.close,
       tp1Done: false,
       tp2Done: false,
       stallCount: 0,
       barsHeld: 0,
+      marginUsed,
+      notional,
+      reasonEntry: `Signal:${signal.color}_Regime:${regimeResult.regime}`,
     };
     
     state.positions.set(symbol, position);
@@ -244,15 +292,21 @@ export function runShortBacktest(
   symbolKlines: Map<string, RawKline[]>,
   params: ShortParams,
   startTime: number,
-  endTime: number
+  endTime: number,
+  accountConfig?: AccountConfig
 ): BacktestMetrics {
+  const cfg = { ...DEFAULT_ACCOUNT_CONFIG, leverage: 2, ...accountConfig };
   const state: BacktestState = {
-    equity: INITIAL_EQUITY,
-    cash: INITIAL_EQUITY,
+    equity: cfg.initialEquityUSDT,
+    cash: cfg.initialEquityUSDT,
+    marginUsed: 0,
     positions: new Map(),
     trades: [],
-    peakEquity: INITIAL_EQUITY,
+    tradeRecords: [],
+    peakEquity: cfg.initialEquityUSDT,
     maxDrawdown: 0,
+    skippedTrades: 0,
+    config: cfg,
   };
 
   const allKlines: { symbol: string; kline: RawKline; index: number }[] = [];
@@ -346,8 +400,8 @@ function processShortBar(
       }
     }
   } else {
-    if (state.positions.size >= 5) return;
-    if (state.cash < MAX_PER_POSITION / LEVERAGE) return;
+    const cfg = state.config;
+    if (state.positions.size >= cfg.maxOpenPositions) return;
 
     const closes = klines.map(k => k.close);
     const rsiValues = calculateRSI(closes, 14);
@@ -372,13 +426,36 @@ function processShortBar(
     if (body > 0 && lowerWick / body > params.wickBodyRatio) return;
 
     const stopLoss = currentBar.close * 1.03;
+    const stopDistance = (stopLoss - currentBar.close) / currentBar.close;
 
-    const margin = MAX_PER_POSITION / LEVERAGE;
-    const notional = MAX_PER_POSITION;
-    const qty = notional / currentBar.close;
+    let notional: number;
+    let marginUsed: number;
+    let qty: number;
+
+    if (cfg.positionSizingMode === "RISK_PCT") {
+      const riskAmount = state.equity * (cfg.riskPerTrade / 100);
+      qty = riskAmount / (stopDistance * currentBar.close);
+      notional = qty * currentBar.close;
+      marginUsed = notional / cfg.leverage;
+    } else {
+      marginUsed = cfg.marginPerTradeUSDT;
+      notional = marginUsed * cfg.leverage;
+      qty = notional / currentBar.close;
+    }
+
+    const maxAllowedMargin = state.equity * cfg.maxMarginUsePct;
+    if (state.marginUsed + marginUsed > maxAllowedMargin) {
+      state.skippedTrades++;
+      return;
+    }
+    if (state.cash < marginUsed) {
+      state.skippedTrades++;
+      return;
+    }
+
     const fee = notional * FEE_RATE;
-
-    state.cash -= margin + fee;
+    state.cash -= marginUsed + fee;
+    state.marginUsed += marginUsed;
     
     const position: BacktestPosition = {
       symbol,
@@ -388,11 +465,15 @@ function processShortBar(
       qtyRemaining: qty,
       entryTime: currentBar.closeTime,
       stopLoss,
+      stopDistance,
       peakHigh: currentBar.close,
       tp1Done: false,
       tp2Done: false,
       stallCount: 0,
       barsHeld: 0,
+      marginUsed,
+      notional,
+      reasonEntry: `RSI:${rsi.toFixed(0)}_Dist:${(priceDistance*100).toFixed(1)}%`,
     };
     
     state.positions.set(symbol, position);
@@ -415,16 +496,18 @@ function closePosition(
   state: BacktestState,
   pos: BacktestPosition,
   price: number,
-  reason: string
+  reason: string,
+  timestamp?: number
 ): void {
   const pnl = (price - pos.entryPrice) * pos.qtyRemaining;
   const fee = price * pos.qtyRemaining * FEE_RATE;
-  const margin = (pos.entryPrice * pos.qtyRemaining) / LEVERAGE;
+  const marginReleased = pos.marginUsed * (pos.qtyRemaining / pos.qty);
   
-  state.cash += margin + pnl - fee;
+  state.cash += marginReleased + pnl - fee;
+  state.marginUsed -= marginReleased;
   
   state.trades.push({
-    timestamp: Date.now(),
+    timestamp: timestamp || Date.now(),
     symbol: pos.symbol,
     action: `CLOSE_${reason}`,
     price,
@@ -433,22 +516,41 @@ function closePosition(
     fee,
     pnl,
   });
+
+  state.tradeRecords.push({
+    symbol: pos.symbol,
+    side: "LONG",
+    openedAt: pos.entryTime,
+    closedAt: timestamp || Date.now(),
+    entryPrice: pos.entryPrice,
+    exitPrice: price,
+    qty: pos.qtyRemaining,
+    notional: pos.notional,
+    marginUsed: pos.marginUsed,
+    leverage: state.config.leverage,
+    pnlRealized: pnl,
+    fees: fee,
+    reasonEntry: pos.reasonEntry,
+    reasonExit: reason,
+  });
 }
 
 function closeShortPosition(
   state: BacktestState,
   pos: BacktestPosition,
   price: number,
-  reason: string
+  reason: string,
+  timestamp?: number
 ): void {
   const pnl = (pos.entryPrice - price) * pos.qtyRemaining;
   const fee = price * pos.qtyRemaining * FEE_RATE;
-  const margin = (pos.entryPrice * pos.qtyRemaining) / LEVERAGE;
+  const marginReleased = pos.marginUsed * (pos.qtyRemaining / pos.qty);
   
-  state.cash += margin + pnl - fee;
+  state.cash += marginReleased + pnl - fee;
+  state.marginUsed -= marginReleased;
   
   state.trades.push({
-    timestamp: Date.now(),
+    timestamp: timestamp || Date.now(),
     symbol: pos.symbol,
     action: `CLOSE_SHORT_${reason}`,
     price,
@@ -456,6 +558,23 @@ function closeShortPosition(
     notional: price * pos.qtyRemaining,
     fee,
     pnl,
+  });
+
+  state.tradeRecords.push({
+    symbol: pos.symbol,
+    side: "SHORT",
+    openedAt: pos.entryTime,
+    closedAt: timestamp || Date.now(),
+    entryPrice: pos.entryPrice,
+    exitPrice: price,
+    qty: pos.qtyRemaining,
+    notional: pos.notional,
+    marginUsed: pos.marginUsed,
+    leverage: state.config.leverage,
+    pnlRealized: pnl,
+    fees: fee,
+    reasonEntry: pos.reasonEntry,
+    reasonExit: reason,
   });
 }
 
@@ -496,7 +615,8 @@ function computeMetrics(state: BacktestState): BacktestMetrics {
   const totalGrossLoss = Math.abs(lossTrades.reduce((sum, t) => sum + t.pnl, 0));
   const totalFees = state.trades.reduce((sum, t) => sum + t.fee, 0);
   
-  const returnPct = ((state.equity - INITIAL_EQUITY) / INITIAL_EQUITY) * 100;
+  const initialEquity = state.config.initialEquityUSDT;
+  const returnPct = ((state.equity - initialEquity) / initialEquity) * 100;
   const maxDDPct = state.maxDrawdown * 100;
   const trades = closeTrades.length;
   const winRate = trades > 0 ? winTrades.length / trades : 0;
