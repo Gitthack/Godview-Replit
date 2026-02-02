@@ -13,7 +13,7 @@ export function Navigation() {
             <div className="p-1.5 rounded-md bg-primary/10">
               <Activity className="w-5 h-5 text-primary" />
             </div>
-            <span className="font-semibold text-sm">Signal Watcher</span>
+            <span className="font-semibold text-sm">GodViews</span>
           </div>
 
           <nav className="flex items-center gap-1">

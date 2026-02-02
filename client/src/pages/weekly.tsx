@@ -49,7 +49,7 @@ export default function Weekly() {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <Calendar className="w-6 h-6 text-primary" />
-          <h1 className="text-2xl font-bold">Weekly Performance</h1>
+          <h1 className="text-2xl font-bold">Daily Performance</h1>
         </div>
         <Select value={selectedWeek} onValueChange={setSelectedWeek}>
           <SelectTrigger className="w-[200px]" data-testid="select-week">
@@ -78,16 +78,18 @@ export default function Weekly() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <StatCard
-              title="Week Return"
+              title="Day Return"
               value={`${summary.weekReturnPct >= 0 ? "+" : ""}${summary.weekReturnPct.toFixed(2)}%`}
               icon={summary.weekReturnPct >= 0 ? TrendingUp : TrendingDown}
               color={summary.weekReturnPct >= 0 ? "emerald" : "red"}
+              isLive
             />
             <StatCard
               title="Realized P&L"
               value={`$${summary.realizedPnl.toFixed(2)}`}
               icon={DollarSign}
               color={summary.realizedPnl >= 0 ? "emerald" : "red"}
+              isLive
             />
             <StatCard
               title="Win Rate"
@@ -218,11 +220,13 @@ function StatCard({
   value,
   icon: Icon,
   color,
+  isLive = false,
 }: {
   title: string;
   value: string;
   icon: React.ElementType;
   color: "emerald" | "red" | "blue" | "purple";
+  isLive?: boolean;
 }) {
   const colors = {
     emerald: "text-emerald-400 bg-emerald-500/20",
@@ -230,6 +234,8 @@ function StatCard({
     blue: "text-blue-400 bg-blue-500/20",
     purple: "text-purple-400 bg-purple-500/20",
   };
+
+  const heartbeatClass = isLive ? (color === "emerald" ? "heartbeat-profit" : color === "red" ? "heartbeat-loss" : "") : "";
 
   return (
     <Card>
@@ -240,7 +246,7 @@ function StatCard({
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{title}</div>
-            <div className={`text-xl font-mono font-bold ${color === "emerald" ? "text-emerald-400" : color === "red" ? "text-red-400" : ""}`}>
+            <div className={`text-xl font-mono font-bold ${color === "emerald" ? "text-emerald-400" : color === "red" ? "text-red-400" : ""} ${heartbeatClass}`}>
               {value}
             </div>
           </div>

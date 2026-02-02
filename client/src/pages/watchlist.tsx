@@ -208,7 +208,7 @@ export default function Watchlist() {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Binance Futures Signal Watcher</h1>
+              <h1 className="text-2xl font-bold tracking-tight">GodViews</h1>
               <p className="text-sm text-muted-foreground">
                 Real-time monitoring of USDT-M perpetual contracts with pre-rise signal detection
               </p>
