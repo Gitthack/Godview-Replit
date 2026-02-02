@@ -7,6 +7,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { StatCard } from "@/components/ui/stat-card";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageContainer } from "@/components/ui/page-container";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { 
@@ -24,39 +27,6 @@ import {
   Settings
 } from "lucide-react";
 import type { PaperReadyState, PaperReadyPosition, PaperReadyTrade } from "@shared/schema";
-
-function StatCard({ title, value, icon: Icon, variant = "default", testId, isLive }: { 
-  title: string; 
-  value: React.ReactNode; 
-  icon: React.ComponentType<{ className?: string }>;
-  variant?: "default" | "success" | "danger" | "warning";
-  testId?: string;
-  isLive?: boolean;
-}) {
-  const variants = {
-    default: "bg-card",
-    success: "bg-emerald-500/10 border-emerald-500/20",
-    danger: "bg-red-500/10 border-red-500/20",
-    warning: "bg-yellow-500/10 border-yellow-500/20",
-  };
-  const heartbeatClass = isLive ? (variant === "success" ? "heartbeat-profit" : variant === "danger" ? "heartbeat-loss" : "") : "";
-
-  return (
-    <Card className={variants[variant]} data-testid={testId}>
-      <CardContent className="p-3 sm:p-4">
-        <div className="flex items-center gap-2 sm:gap-3">
-          <div className={`p-1.5 sm:p-2 rounded-md ${variant === "default" ? "bg-muted" : "bg-transparent"}`}>
-            <Icon className={`w-4 h-4 sm:w-5 sm:h-5 ${variant === "success" ? "text-emerald-400" : variant === "danger" ? "text-red-400" : variant === "warning" ? "text-yellow-400" : "text-muted-foreground"}`} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] sm:text-xs text-muted-foreground truncate">{title}</div>
-            <div className={`text-sm sm:text-lg font-bold font-mono truncate ${heartbeatClass}`}>{value}</div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
 
 function PositionCard({ position }: { position: PaperReadyPosition }) {
   const unrealizedPnl = position.unrealizedPnl ?? 0;

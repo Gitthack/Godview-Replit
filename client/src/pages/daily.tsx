@@ -5,6 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { StatCard } from "@/components/ui/stat-card";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageContainer } from "@/components/ui/page-container";
 import { 
   Activity, TrendingUp, TrendingDown, DollarSign, Percent, 
   AlertTriangle, Pause, Play, Wallet, Target, ArrowUpDown, 
@@ -362,44 +365,6 @@ export default function Daily() {
         </div>
       )}
     </div>
-  );
-}
-
-function StatCard({ title, value, subtitle, icon: Icon, variant = "default" }: { 
-  title: string; 
-  value: React.ReactNode;
-  subtitle?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  variant?: "default" | "success" | "danger" | "warning";
-}) {
-  const variants = {
-    default: "bg-card",
-    success: "bg-emerald-500/10 border-emerald-500/20",
-    danger: "bg-red-500/10 border-red-500/20",
-    warning: "bg-yellow-500/10 border-yellow-500/20",
-  };
-  const iconColors = {
-    default: "text-muted-foreground",
-    success: "text-emerald-400",
-    danger: "text-red-400",
-    warning: "text-yellow-400",
-  };
-
-  return (
-    <Card className={variants[variant]}>
-      <CardContent className="p-3">
-        <div className="flex items-center gap-2">
-          <div className={`p-1.5 rounded-md ${variant === "default" ? "bg-muted" : "bg-transparent"}`}>
-            <Icon className={`w-4 h-4 ${iconColors[variant]}`} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] text-muted-foreground truncate">{title}</div>
-            <div className="text-sm font-bold font-mono truncate">{value}</div>
-            {subtitle && <div className="text-[9px] text-muted-foreground truncate">{subtitle}</div>}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
