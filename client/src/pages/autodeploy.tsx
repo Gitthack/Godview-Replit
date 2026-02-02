@@ -152,7 +152,7 @@ export default function AutoDeploy() {
 
   const toggleMutation = useMutation({
     mutationFn: async (enabled: boolean) => {
-      return apiRequest("/api/autodeploy/toggle", "POST", { enabled });
+      return apiRequest("POST", "/api/autodeploy/toggle", { enabled });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/autodeploy/state"] });
@@ -165,7 +165,7 @@ export default function AutoDeploy() {
 
   const evaluateMutation = useMutation({
     mutationFn: async () => {
-      return apiRequest("/api/autodeploy/evaluate", "POST");
+      return apiRequest("POST", "/api/autodeploy/evaluate");
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/autodeploy/state"] });
@@ -178,7 +178,7 @@ export default function AutoDeploy() {
 
   const revertMutation = useMutation({
     mutationFn: async () => {
-      return apiRequest("/api/autodeploy/revert", "POST");
+      return apiRequest("POST", "/api/autodeploy/revert");
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/autodeploy/state"] });
@@ -191,7 +191,7 @@ export default function AutoDeploy() {
 
   const thresholdsMutation = useMutation({
     mutationFn: async () => {
-      return apiRequest("/api/autodeploy/thresholds", "POST", {
+      return apiRequest("POST", "/api/autodeploy/thresholds", {
         winRateMin: thresholds.winRateMin / 100,
         tradesMin: thresholds.tradesMin,
         maxDDMax: thresholds.maxDDMax / 100,
