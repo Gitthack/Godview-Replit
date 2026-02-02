@@ -36,6 +36,7 @@ The frontend consists of the following pages:
 5. **Short Lab**: Short-only paper trading for testing short strategies
 6. **Daily P&L Dashboard**: Real-time daily performance monitoring across all accounts
 7. **Strategy Optimizer**: Walk-forward parameter optimization for LONG and SHORT strategies
+8. **Auto Deploy Dashboard**: Automated strategy deployment for InTeL paper trading
 
 ### Backend Architecture
 - **Runtime**: Node.js with Express 5
@@ -186,6 +187,47 @@ Note: returnPct calculated from equity curve (avoids capital size amplification 
 - `GET /api/optimizer/stream/:jobId` - SSE stream for real-time progress
 - `POST /api/optimizer/adopt` - Adopt optimized parameters
 - `GET /api/optimizer/adopted` - Get currently adopted parameters
+
+### Auto Deploy Dashboard
+The Auto Deploy Dashboard (`/autodeploy`) provides automated strategy deployment for InTeL paper trading based on optimizer results.
+
+**Important:** This is SIMULATION ONLY - no real orders are placed.
+
+**Key Features:**
+- Auto-deploy is OFF by default (doesn't affect other pages)
+- Automatically evaluates optimizer winners every 60 seconds when enabled
+- Deploys strategies that meet threshold criteria to InTeL runtime
+- Full version tracking and deployment history
+
+**Eligibility Thresholds (all must pass):**
+- `winRateMin`: >= 50% (configurable)
+- `tradesMin`: >= 20 trades (configurable)
+- `maxDDMax`: <= 30% max drawdown (configurable)
+- `feesRatioMax`: <= 30% fees ratio (configurable)
+- `scoreMin`: >= 0 score (configurable)
+
+**Settings Storage:**
+- `intelSettings.autoDeploy`: Main auto-deploy settings
+  - `enabled`: boolean (default false)
+  - `thresholds`: eligibility thresholds
+  - `active`: currently deployed LONG/SHORT strategies
+  - `history`: deployment history (last 20)
+- `intelSettings.runtime`: Active strategy parameters for InTeL
+  - `longParams`: LONG strategy parameters
+  - `shortParams`: SHORT strategy parameters
+
+**Version Control:**
+- Each deployment generates a versionId (timestamp + hash)
+- Older strategies cannot overwrite newer deployments
+- Full history tracking for audit/rollback
+
+**API Endpoints:**
+- `GET /api/autodeploy/state` - Get current auto-deploy state
+- `POST /api/autodeploy/toggle` - Enable/disable auto-deploy
+- `POST /api/autodeploy/evaluate` - Manually trigger evaluation
+- `POST /api/autodeploy/revert` - Clear active deployments
+- `POST /api/autodeploy/thresholds` - Update eligibility thresholds
+- `GET /api/autodeploy/runtime` - Get InTeL runtime parameters
 
 ### Build System
 - Development: `tsx` for direct TypeScript execution with Vite dev server
