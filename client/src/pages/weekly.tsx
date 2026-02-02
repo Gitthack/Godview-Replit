@@ -5,8 +5,17 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TrendingUp, TrendingDown, DollarSign, Percent, Calendar, Trophy, Skull, Activity } from "lucide-react";
+import { TrendingUp, TrendingDown, DollarSign, Percent, Calendar, Trophy, Skull, Activity, Wallet, Beaker, ArrowUpDown, Target } from "lucide-react";
 import type { WeeklySummary, Trade } from "@shared/schema";
+
+interface SystemState {
+  equity: number;
+  cash: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  params?: { initialCapital?: number };
+  settings?: { initialEquityUSDT?: number };
+}
 
 declare global {
   interface Window {
@@ -31,6 +40,27 @@ export default function Weekly() {
     queryKey: ["/api/paper/weeks"],
   });
 
+  // Fetch live state from all 4 systems
+  const { data: intelState } = useQuery<SystemState>({
+    queryKey: ["/api/paper/state"],
+    refetchInterval: 5000,
+  });
+
+  const { data: readyState } = useQuery<SystemState>({
+    queryKey: ["/api/paper-ready/state"],
+    refetchInterval: 5000,
+  });
+
+  const { data: biState } = useQuery<SystemState>({
+    queryKey: ["/api/paper-bi/state"],
+    refetchInterval: 5000,
+  });
+
+  const { data: shortLabState } = useQuery<SystemState>({
+    queryKey: ["/api/shortlab/state"],
+    refetchInterval: 5000,
+  });
+
   useEffect(() => {
     if (weeks && weeks.length > 0 && !selectedWeek) {
       setSelectedWeek(`${weeks[0].weekStart}|${weeks[0].weekEnd}`);
@@ -43,6 +73,13 @@ export default function Weekly() {
     queryKey: ["/api/paper/weekly", { weekStart, weekEnd }],
     enabled: !!weekStart && !!weekEnd,
   });
+
+  // Calculate combined P&L
+  const intelPnl = (intelState?.realizedPnl ?? 0) + (intelState?.unrealizedPnl ?? 0);
+  const readyPnl = (readyState?.realizedPnl ?? 0) + (readyState?.unrealizedPnl ?? 0);
+  const biPnl = (biState?.realizedPnl ?? 0) + (biState?.unrealizedPnl ?? 0);
+  const shortPnl = (shortLabState?.realizedPnl ?? 0) + (shortLabState?.unrealizedPnl ?? 0);
+  const totalPnl = intelPnl + readyPnl + biPnl + shortPnl;
 
   return (
     <div className="p-4 max-w-7xl mx-auto">
@@ -65,6 +102,59 @@ export default function Weekly() {
         </Select>
       </div>
 
+      {/* Live P&L Dashboard - All Systems */}
+      <Card className="mb-4">
+        <CardHeader className="py-3">
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Activity className="w-4 h-4" />
+            Live P&L Dashboard
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pb-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <SystemPnlCard 
+              name="InTeL" 
+              icon={Wallet}
+              pnl={intelPnl}
+              unrealized={intelState?.unrealizedPnl ?? 0}
+            />
+            <SystemPnlCard 
+              name="Paper Ready" 
+              icon={Target}
+              pnl={readyPnl}
+              unrealized={readyState?.unrealizedPnl ?? 0}
+            />
+            <SystemPnlCard 
+              name="Paper Bi" 
+              icon={ArrowUpDown}
+              pnl={biPnl}
+              unrealized={biState?.unrealizedPnl ?? 0}
+            />
+            <SystemPnlCard 
+              name="Short Lab" 
+              icon={Beaker}
+              pnl={shortPnl}
+              unrealized={shortLabState?.unrealizedPnl ?? 0}
+            />
+            <Card className={totalPnl >= 0 ? "bg-emerald-500/10 border-emerald-500/30" : "bg-red-500/10 border-red-500/30"}>
+              <CardContent className="p-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-md bg-transparent">
+                    <DollarSign className={`w-4 h-4 ${totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}`} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] text-muted-foreground">Total P&L</div>
+                    <div className={`text-sm font-bold font-mono ${totalPnl >= 0 ? "text-emerald-400 heartbeat-profit" : "text-red-400 heartbeat-loss"}`}>
+                      {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </CardContent>
+      </Card>
+
       {isLoading ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -76,32 +166,32 @@ export default function Weekly() {
         </div>
       ) : summary ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <StatCard
               title="Day Return"
               value={`${summary.weekReturnPct >= 0 ? "+" : ""}${summary.weekReturnPct.toFixed(2)}%`}
               icon={summary.weekReturnPct >= 0 ? TrendingUp : TrendingDown}
-              color={summary.weekReturnPct >= 0 ? "emerald" : "red"}
+              variant={summary.weekReturnPct >= 0 ? "success" : "danger"}
               isLive
             />
             <StatCard
               title="Realized P&L"
-              value={`$${summary.realizedPnl.toFixed(2)}`}
+              value={`${summary.realizedPnl >= 0 ? "+" : ""}$${summary.realizedPnl.toFixed(2)}`}
               icon={DollarSign}
-              color={summary.realizedPnl >= 0 ? "emerald" : "red"}
+              variant={summary.realizedPnl >= 0 ? "success" : "danger"}
               isLive
             />
             <StatCard
               title="Win Rate"
               value={`${(summary.winRate * 100).toFixed(1)}%`}
               icon={Percent}
-              color="blue"
+              variant="default"
             />
             <StatCard
               title="Profit Factor"
               value={summary.profitFactor === Infinity ? "∞" : summary.profitFactor.toFixed(2)}
               icon={Activity}
-              color="purple"
+              variant="default"
             />
           </div>
 
@@ -187,23 +277,31 @@ export default function Weekly() {
             </CardContent>
           </Card>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="p-3 bg-muted rounded-md">
-              <div className="text-xs text-muted-foreground">Trades</div>
-              <div className="text-lg font-mono">{summary.tradesCount}</div>
-            </div>
-            <div className="p-3 bg-muted rounded-md">
-              <div className="text-xs text-muted-foreground">Avg Win</div>
-              <div className="text-lg font-mono text-emerald-400">${summary.avgWin.toFixed(2)}</div>
-            </div>
-            <div className="p-3 bg-muted rounded-md">
-              <div className="text-xs text-muted-foreground">Avg Loss</div>
-              <div className="text-lg font-mono text-red-400">-${summary.avgLoss.toFixed(2)}</div>
-            </div>
-            <div className="p-3 bg-muted rounded-md">
-              <div className="text-xs text-muted-foreground">Total Fees</div>
-              <div className="text-lg font-mono">${summary.fees.toFixed(2)}</div>
-            </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <StatCard
+              title="Trades"
+              value={summary.tradesCount.toString()}
+              icon={Activity}
+              variant="default"
+            />
+            <StatCard
+              title="Avg Win"
+              value={`+$${summary.avgWin.toFixed(2)}`}
+              icon={TrendingUp}
+              variant="success"
+            />
+            <StatCard
+              title="Avg Loss"
+              value={`-$${summary.avgLoss.toFixed(2)}`}
+              icon={TrendingDown}
+              variant="danger"
+            />
+            <StatCard
+              title="Total Fees"
+              value={`-$${summary.fees.toFixed(2)}`}
+              icon={Percent}
+              variant="default"
+            />
           </div>
         </div>
       ) : (
@@ -215,39 +313,58 @@ export default function Weekly() {
   );
 }
 
-function StatCard({
-  title,
-  value,
-  icon: Icon,
-  color,
-  isLive = false,
-}: {
-  title: string;
-  value: string;
-  icon: React.ElementType;
-  color: "emerald" | "red" | "blue" | "purple";
+function StatCard({ title, value, icon: Icon, variant = "default", isLive }: { 
+  title: string; 
+  value: React.ReactNode; 
+  icon: React.ComponentType<{ className?: string }>;
+  variant?: "default" | "success" | "danger" | "warning";
   isLive?: boolean;
 }) {
-  const colors = {
-    emerald: "text-emerald-400 bg-emerald-500/20",
-    red: "text-red-400 bg-red-500/20",
-    blue: "text-blue-400 bg-blue-500/20",
-    purple: "text-purple-400 bg-purple-500/20",
+  const variants = {
+    default: "bg-card",
+    success: "bg-emerald-500/10 border-emerald-500/20",
+    danger: "bg-red-500/10 border-red-500/20",
+    warning: "bg-yellow-500/10 border-yellow-500/20",
   };
-
-  const heartbeatClass = isLive ? (color === "emerald" ? "heartbeat-profit" : color === "red" ? "heartbeat-loss" : "") : "";
+  const heartbeatClass = isLive ? (variant === "success" ? "heartbeat-profit" : variant === "danger" ? "heartbeat-loss" : "") : "";
 
   return (
-    <Card>
-      <CardContent className="pt-4">
-        <div className="flex items-center gap-3">
-          <div className={`p-2 rounded-md ${colors[color]}`}>
-            <Icon className="w-5 h-5" />
+    <Card className={variants[variant]}>
+      <CardContent className="p-3 sm:p-4">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className={`p-1.5 sm:p-2 rounded-md ${variant === "default" ? "bg-muted" : "bg-transparent"}`}>
+            <Icon className={`w-4 h-4 sm:w-5 sm:h-5 ${variant === "success" ? "text-emerald-400" : variant === "danger" ? "text-red-400" : variant === "warning" ? "text-yellow-400" : "text-muted-foreground"}`} />
           </div>
-          <div>
-            <div className="text-xs text-muted-foreground">{title}</div>
-            <div className={`text-xl font-mono font-bold ${color === "emerald" ? "text-emerald-400" : color === "red" ? "text-red-400" : ""} ${heartbeatClass}`}>
-              {value}
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] sm:text-xs text-muted-foreground truncate">{title}</div>
+            <div className={`text-sm sm:text-lg font-bold font-mono truncate ${heartbeatClass}`}>{value}</div>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function SystemPnlCard({ name, icon: Icon, pnl, unrealized }: {
+  name: string;
+  icon: React.ComponentType<{ className?: string }>;
+  pnl: number;
+  unrealized: number;
+}) {
+  const hasUnrealized = unrealized !== 0;
+  const heartbeatClass = hasUnrealized ? (pnl >= 0 ? "heartbeat-profit" : "heartbeat-loss") : "";
+
+  return (
+    <Card className={pnl >= 0 ? "bg-emerald-500/10 border-emerald-500/20" : "bg-red-500/10 border-red-500/20"}>
+      <CardContent className="p-3">
+        <div className="flex items-center gap-2">
+          <div className="p-1.5 rounded-md bg-transparent">
+            <Icon className={`w-4 h-4 ${pnl >= 0 ? "text-emerald-400" : "text-red-400"}`} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] text-muted-foreground truncate">{name}</div>
+            <div className={`text-sm font-bold font-mono ${pnl >= 0 ? "text-emerald-400" : "text-red-400"} ${heartbeatClass}`}>
+              {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}
             </div>
           </div>
         </div>
