@@ -153,14 +153,39 @@ The Strategy Optimizer (`/optimizer`) provides walk-forward parameter optimizati
 - Candidates: 10-200 parameter sets to test
 - Walk-Forward Settings: Train days, test days, step days
 
+**Account & Position Sizing (v2):**
+- `initialEquityUSDT`: Starting capital (default 1000, configurable 100-100000)
+- `leverage`: Trading leverage (default 3 LONG / 2 SHORT, configurable 1-20)
+- `positionSizingMode`: Two modes available:
+  - `RISK_PCT` (default): Size based on risk per trade
+    - `riskPerTrade`: 0.5-2.5% of equity risked per trade
+    - Position size: `qty = (equity * riskPerTrade) / (stopDistance * entryPrice)`
+  - `FIXED_MARGIN`: Fixed margin per trade
+    - `marginPerTradeUSDT`: 50-500 USDT margin per trade
+    - Position size: `qty = (marginPerTrade * leverage) / entryPrice`
+- `maxMarginUsePct`: Maximum margin utilization (default 90%)
+- `maxOpenPositions`: 1-5 concurrent positions (default 1)
+
+**Risk Constraints:**
+- Margin tracking: Accumulates on entry, releases proportionally on partial/full exits
+- Skip trades when: margin constraints violated or cash insufficient (logged)
+- No liquidation simulation (v1)
+
+**Trade-Level Recording:**
+Each trade records: symbol, side, openedAt, closedAt, entryPrice, exitPrice, qty, notional, marginUsed, leverage, pnlRealized, fees, reasonEntry, reasonExit
+
 **Scoring Formula:**
 `score = returnPct - 1.5*maxDD + 0.2*log(trades) - 0.8*feesRatio`
 
+Note: returnPct calculated from equity curve (avoids capital size amplification effects)
+
 **API Endpoints:**
-- `POST /api/optimizer/start` - Start new optimization job
+- `POST /api/optimizer/start` - Start new optimization job (includes accountConfig)
 - `GET /api/optimizer/status/:jobId` - Get job status and results
 - `GET /api/optimizer/jobs` - List all optimization jobs
 - `GET /api/optimizer/stream/:jobId` - SSE stream for real-time progress
+- `POST /api/optimizer/adopt` - Adopt optimized parameters
+- `GET /api/optimizer/adopted` - Get currently adopted parameters
 
 ### Build System
 - Development: `tsx` for direct TypeScript execution with Vite dev server

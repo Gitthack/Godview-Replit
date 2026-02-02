@@ -7,7 +7,8 @@ import {
   OptimizerStage,
   LongParams,
   ShortParams,
-  BacktestMetrics 
+  BacktestMetrics,
+  AccountConfig
 } from "@shared/schema";
 import { 
   runLongBacktest, 
@@ -84,6 +85,17 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
   job.status = "running";
   const { request } = job;
   const isLong = request.side === "LONG";
+  
+  const defaultAccountConfig: AccountConfig = {
+    initialEquityUSDT: 1000,
+    leverage: isLong ? 3 : 2,
+    positionSizingMode: "RISK_PCT",
+    riskPerTrade: 1.0,
+    marginPerTradeUSDT: 100,
+    maxMarginUsePct: 0.9,
+    maxOpenPositions: 1,
+  };
+  const accountConfig = { ...defaultAccountConfig, ...request.accountConfig };
 
   try {
     sendProgress(job.jobId, {
@@ -148,8 +160,8 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
       
       for (let i = 0; i < numParams; i++) {
         const metrics = isLong
-          ? runLongBacktest(symbolKlines, longParamSets[i], windowStart, trainEnd)
-          : runShortBacktest(symbolKlines, shortParamSets[i], windowStart, trainEnd);
+          ? runLongBacktest(symbolKlines, longParamSets[i], windowStart, trainEnd, accountConfig)
+          : runShortBacktest(symbolKlines, shortParamSets[i], windowStart, trainEnd, accountConfig);
         
         const score = scoreMetrics(metrics);
         trainResults.push({ index: i, score });
@@ -160,8 +172,8 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
 
       for (const { index } of topInWindow) {
         const testMetrics = isLong
-          ? runLongBacktest(symbolKlines, longParamSets[index], trainEnd, testEnd)
-          : runShortBacktest(symbolKlines, shortParamSets[index], trainEnd, testEnd);
+          ? runLongBacktest(symbolKlines, longParamSets[index], trainEnd, testEnd, accountConfig)
+          : runShortBacktest(symbolKlines, shortParamSets[index], trainEnd, testEnd, accountConfig);
         
         const testScore = scoreMetrics(testMetrics);
         windowScores.get(index)!.push(testScore);
@@ -217,8 +229,8 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     for (let rank = 0; rank < topCandidates.length; rank++) {
       const candidate = topCandidates[rank];
       const metrics = isLong
-        ? runLongBacktest(symbolKlines, candidate.params as LongParams, finalTestStart, dataEndTime)
-        : runShortBacktest(symbolKlines, candidate.params as ShortParams, finalTestStart, dataEndTime);
+        ? runLongBacktest(symbolKlines, candidate.params as LongParams, finalTestStart, dataEndTime, accountConfig)
+        : runShortBacktest(symbolKlines, candidate.params as ShortParams, finalTestStart, dataEndTime, accountConfig);
       
       results.push({
         rank: rank + 1,

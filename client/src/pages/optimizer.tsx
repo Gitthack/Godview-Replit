@@ -17,7 +17,7 @@ import {
   Activity, Target, BarChart3, CheckCircle2, XCircle, Loader2
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import type { OptimizerJobState, OptimizerResult, LongParams, ShortParams } from "@shared/schema";
+import type { OptimizerJobState, OptimizerResult, LongParams, ShortParams, PositionSizingMode } from "@shared/schema";
 
 const STAGE_LABELS: Record<string, string> = {
   fetching_symbols: "Fetching Symbols",
@@ -41,6 +41,14 @@ export default function Optimizer() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
+
+  const [initialEquity, setInitialEquity] = useState(1000);
+  const [leverage, setLeverage] = useState(3);
+  const [positionSizingMode, setPositionSizingMode] = useState<PositionSizingMode>("RISK_PCT");
+  const [riskPerTrade, setRiskPerTrade] = useState(1.0);
+  const [marginPerTrade, setMarginPerTrade] = useState(100);
+  const [maxMarginPct, setMaxMarginPct] = useState(90);
+  const [maxOpenPositions, setMaxOpenPositions] = useState(1);
 
   const { data: jobState, refetch: refetchJob } = useQuery<OptimizerJobState | null>({
     queryKey: ["/api/optimizer/status", activeJobId],
@@ -103,6 +111,15 @@ export default function Optimizer() {
           stepDays,
         },
         includeFunding: false,
+        accountConfig: {
+          initialEquityUSDT: initialEquity,
+          leverage,
+          positionSizingMode,
+          riskPerTrade,
+          marginPerTradeUSDT: marginPerTrade,
+          maxMarginUsePct: maxMarginPct / 100,
+          maxOpenPositions,
+        },
       });
       return res.json();
     },
@@ -233,6 +250,102 @@ export default function Optimizer() {
                     min={1}
                     max={14}
                     data-testid="input-step-days"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-border">
+              <p className="text-sm font-medium mb-3">Account & Position Sizing</p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Equity ($)</Label>
+                  <Input 
+                    type="number" 
+                    value={initialEquity} 
+                    onChange={(e) => setInitialEquity(Number(e.target.value))}
+                    min={100}
+                    max={100000}
+                    data-testid="input-equity"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Leverage</Label>
+                  <Input 
+                    type="number" 
+                    value={leverage} 
+                    onChange={(e) => setLeverage(Number(e.target.value))}
+                    min={1}
+                    max={20}
+                    data-testid="input-leverage"
+                  />
+                </div>
+              </div>
+              
+              <div className="mt-3 space-y-2">
+                <Label className="text-xs">Position Sizing</Label>
+                <Select 
+                  value={positionSizingMode} 
+                  onValueChange={(v) => setPositionSizingMode(v as PositionSizingMode)}
+                >
+                  <SelectTrigger data-testid="select-sizing-mode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="RISK_PCT">Risk % (default)</SelectItem>
+                    <SelectItem value="FIXED_MARGIN">Fixed Margin</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {positionSizingMode === "RISK_PCT" ? (
+                <div className="mt-3 space-y-1">
+                  <Label className="text-xs">Risk per Trade (%)</Label>
+                  <Input 
+                    type="number" 
+                    value={riskPerTrade} 
+                    onChange={(e) => setRiskPerTrade(Number(e.target.value))}
+                    min={0.5}
+                    max={2.5}
+                    step={0.1}
+                    data-testid="input-risk-pct"
+                  />
+                </div>
+              ) : (
+                <div className="mt-3 space-y-1">
+                  <Label className="text-xs">Margin per Trade ($)</Label>
+                  <Input 
+                    type="number" 
+                    value={marginPerTrade} 
+                    onChange={(e) => setMarginPerTrade(Number(e.target.value))}
+                    min={50}
+                    max={500}
+                    data-testid="input-margin-per-trade"
+                  />
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Max Margin (%)</Label>
+                  <Input 
+                    type="number" 
+                    value={maxMarginPct} 
+                    onChange={(e) => setMaxMarginPct(Number(e.target.value))}
+                    min={50}
+                    max={100}
+                    data-testid="input-max-margin"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Max Positions</Label>
+                  <Input 
+                    type="number" 
+                    value={maxOpenPositions} 
+                    onChange={(e) => setMaxOpenPositions(Number(e.target.value))}
+                    min={1}
+                    max={5}
+                    data-testid="input-max-positions"
                   />
                 </div>
               </div>

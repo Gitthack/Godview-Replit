@@ -131,7 +131,7 @@ function processLongBar(
     existingPos.barsHeld++;
     
     if (currentBar.low <= existingPos.stopLoss) {
-      closePosition(state, existingPos, existingPos.stopLoss, "STOP_LOSS");
+      closePosition(state, existingPos, existingPos.stopLoss, "STOP_LOSS", currentBar.closeTime);
       state.positions.delete(symbol);
       return;
     }
@@ -151,7 +151,9 @@ function processLongBar(
       if (sellQty > 0.0001) {
         const pnl = (peakZonePrice - existingPos.entryPrice) * sellQty;
         const fee = peakZonePrice * sellQty * FEE_RATE;
-        state.cash += (peakZonePrice * sellQty) + pnl - fee;
+        const marginReleased = existingPos.marginUsed * (sellQty / existingPos.qty);
+        state.cash += marginReleased + pnl - fee;
+        state.marginUsed -= marginReleased;
         state.trades.push({
           timestamp: currentBar.closeTime,
           symbol,
@@ -173,7 +175,7 @@ function processLongBar(
         if (existingPos.stallCount >= params.stallBars) {
           const unrealizedPnl = (currentBar.close - existingPos.entryPrice) * existingPos.qtyRemaining;
           if (unrealizedPnl > 0) {
-            closePosition(state, existingPos, currentBar.close, "STALL_EXIT");
+            closePosition(state, existingPos, currentBar.close, "STALL_EXIT", currentBar.closeTime);
             state.positions.delete(symbol);
             return;
           }
@@ -183,7 +185,7 @@ function processLongBar(
       }
 
       if (existingPos.tp1Done && currentBar.close < ema10) {
-        closePosition(state, existingPos, currentBar.close, "RUNNER_EXIT");
+        closePosition(state, existingPos, currentBar.close, "RUNNER_EXIT", currentBar.closeTime);
         state.positions.delete(symbol);
         return;
       }
@@ -358,13 +360,13 @@ function processShortBar(
     existingPos.barsHeld++;
     
     if (currentBar.high >= existingPos.stopLoss) {
-      closeShortPosition(state, existingPos, existingPos.stopLoss, "STOP_LOSS");
+      closeShortPosition(state, existingPos, existingPos.stopLoss, "STOP_LOSS", currentBar.closeTime);
       state.positions.delete(symbol);
       return;
     }
 
     if (existingPos.barsHeld >= params.timeStopBars) {
-      closeShortPosition(state, existingPos, currentBar.close, "TIME_STOP");
+      closeShortPosition(state, existingPos, currentBar.close, "TIME_STOP", currentBar.closeTime);
       state.positions.delete(symbol);
       return;
     }
@@ -373,7 +375,7 @@ function processShortBar(
     const ema20 = calculateLastEMA(closes, 20);
 
     if (params.hardExitAboveEma20 && currentBar.close > ema20) {
-      closeShortPosition(state, existingPos, currentBar.close, "EMA20_EXIT");
+      closeShortPosition(state, existingPos, currentBar.close, "EMA20_EXIT", currentBar.closeTime);
       state.positions.delete(symbol);
       return;
     }
@@ -384,7 +386,9 @@ function processShortBar(
       if (sellQty > 0.0001) {
         const pnl = (existingPos.entryPrice - targetTP1) * sellQty;
         const fee = targetTP1 * sellQty * FEE_RATE;
-        state.cash += (existingPos.entryPrice * sellQty) + pnl - fee;
+        const marginReleased = existingPos.marginUsed * (sellQty / existingPos.qty);
+        state.cash += marginReleased + pnl - fee;
+        state.marginUsed -= marginReleased;
         state.trades.push({
           timestamp: currentBar.closeTime,
           symbol,
