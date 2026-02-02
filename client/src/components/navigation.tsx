@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { TrendingUp, Wallet, Activity, Calendar, Zap, ArrowUpDown, Beaker } from "lucide-react";
+import { TrendingUp, Wallet, Activity, Zap, ArrowUpDown, Beaker } from "lucide-react";
 
 export function Navigation() {
   const [location] = useLocation();
@@ -70,17 +70,6 @@ export function Navigation() {
               >
                 <Beaker className="w-4 h-4 text-red-400" />
                 <span className="hidden sm:inline">Short Lab</span>
-              </Button>
-            </Link>
-            <Link href="/weekly">
-              <Button
-                variant={location === "/weekly" ? "secondary" : "ghost"}
-                size="sm"
-                className="gap-2"
-                data-testid="nav-weekly"
-              >
-                <Calendar className="w-4 h-4" />
-                <span className="hidden sm:inline">Weekly</span>
               </Button>
             </Link>
           </nav>
