@@ -1,0 +1,203 @@
+你是资深全栈工程师（Node.js 18 + Express + Vanilla JS），在我现有 Replit 项目里新增一个“策略优化器”页面，用来自动回测/筛选策略参数，并且分别输出 Long / Short 的最佳参数。要求：不改任何现有页面的交易逻辑、不改变其他页面策略行为；只新增一个新页面 + 新 API + 新服务模块，并且把“胜者参数”写入 InTeL 命名空间（intelSettings.*），让 InTeL 页面可以选择是否采用。
+
+========================
+0) 硬性约束（必须遵守）
+========================
+1) 不允许修改任何现有策略逻辑代码：信号判定、开平仓、P&L 计算、READY 触发都不能改。
+2) 不允许影响其他页面：如果用户不点“Adopt Winner”，所有页面保持原样。
+3) 新增的参数只写入 intelSettings.optimizer（或 intelSettings.long/short），不得覆盖现有 settings 其他 key。
+4) 只新增一个新页面：/public/optimizer.html（以及必要的 optimizer.js / optimizer.css / 后端路由）。
+5) 用 Binance API 拉历史 K 线做回测（30m）。所有交易都是模拟（paper）。
+
+========================
+1) 新页面：Optimizer（必须）
+========================
+新增 /public/optimizer.html，UI 风格与 InTeL 一致（同字体、同布局、同按钮风格，不用引入框架）。
+页面结构：
+- 顶部 header/nav（保持现有统一 UI 规范，如果项目里已有 ui.css/ui.js 就复用；没有就只在 optimizer 页面自带轻量样式）
+- 主区分两块：Long Optimizer / Short Optimizer（两个独立卡片）
+- 每块包含：
+  - 数据范围：最近 N 天（默认 60）
+  - 标的来源：Top 24h 涨幅合约榜（USDT-M）取前 K 个（默认 30，最大 50）
+  - 组合数量：numCandidates（默认 80）
+  - Walk-forward 设置：
+    - trainDays（默认 30）
+    - testDays（默认 7）
+    - stepDays（默认 7）
+  - 费用与 funding：
+    - feeRate（默认沿用 config.paper.feeRate）
+    - includeFunding（默认 false；只要能拿到 fundingRate 就可估算，否则保持 false）
+  - 开始按钮：Run Long / Run Short（两个按钮互不影响）
+  - 进度条 + 实时日志（SSE 推送）
+  - 结果区：
+    - Top 10 表格（score、return%、maxDD%、PF、trades、fees%、winRate）
+    - 选择某一条可展开查看参数 JSON
+    - 按钮：Adopt Winner（把第一名写入 intelSettings.optimizer.long / intelSettings.optimizer.short）
+    - 按钮：Save as Preset（写入 intelSettings.optimizer.presets[]，可命名）
+
+========================
+2) 后端 API（必须）
+========================
+新增这些 endpoints（不动现有 API）：
+
+A) POST /api/optimizer/run
+请求体示例：
+{
+  "side": "LONG" | "SHORT",
+  "days": 60,
+  "topK": 30,
+  "interval": "30m",
+  "numCandidates": 80,
+  "walkforward": { "trainDays": 30, "testDays": 7, "stepDays": 7 },
+  "includeFunding": false
+}
+返回：
+{ "jobId": "xxxx" }
+
+B) GET /api/optimizer/stream?jobId=xxxx  （SSE）
+不断推送：
+- progress: 0~100
+- stage: fetching_symbols / fetching_klines / running_backtest / scoring / done
+- log: string
+- partialResults（可选，推送当前 top5）
+
+C) GET /api/optimizer/result?jobId=xxxx
+返回最终：
+{
+  "side": "LONG",
+  "symbols": [...],
+  "meta": {...},
+  "top": [ { metrics..., params... }, ... ]
+}
+
+D) POST /api/optimizer/adopt
+请求体：
+{
+  "side": "LONG" | "SHORT",
+  "params": { ... winner params ... },
+  "metrics": { ... }
+}
+行为：
+- 只写入 settings 的 intelSettings.optimizer.longWinner 或 shortWinner
+- 同时追加一条到 intelSettings.optimizer.presets（含 timestamp, side, params, metrics）
+- 不得改动其他 settings key
+返回：{ ok: true }
+
+========================
+3) 复用现有策略逻辑（必须）
+========================
+关键点：优化器不能重写策略，只能“调用你项目现有的信号/开平仓/exit 逻辑”来跑回测。
+
+实现要求：
+- 在后端新增 /server/optimizer/* 模块：
+  - optimizerRunner.js：负责 job 管理、并发控制、SSE 推送
+  - data/binance.js：拉取 exchangeInfo、top movers、klines（带缓存与速率限制）
+  - backtestAdapter.js：把历史 klines 喂给“现有策略引擎”运行
+- 如果项目里已有 paper 引擎（例如 paperEngine、strategyEngine、signals.js）：
+  - 必须直接 import 并复用
+  - 通过“注入 config 参数”的方式运行（例如传入 strategyConfig）
+- 如果现有引擎只支持实时：
+  - 写一个最小适配器：逐根 kline 模拟“时间推进”，每根调用一次现有 signal 计算/仓位管理函数
+  - 依然不得改策略规则本身
+
+========================
+4) 参数搜索空间（必须，且 LONG/SHORT 分开）
+========================
+必须“Long / Short 各自独立采样/独立排名”，不要混在一起。
+
+4.1 LONG（保持你现有 long 逻辑，只优化以下参数范围）
+候选参数（从 config 取默认值为中心采样）：
+- entryFilter.entryMaxRSI： [66, 72] 步长/随机
+- entryFilter.entryMaxDist20： [0.05, 0.09]
+- volMultiplier： [1.2, 1.8]
+- rangeMax： [0.08, 0.14]
+- squeezeRatio： [0.72, 0.90]
+- exitPlan.peakZoneBuffer： [0.35%, 0.90%]  （注意保存为小数 0.0035~0.009）
+- exitPlan.emaRetestBand： [0.15%, 0.60%]
+- exitPlan.stallBars： [3, 8]
+- exitPlan.stallExitPct： [35%, 70%]（存为 0.35~0.70）
+- exitPlan.runnerConfirmBars： [0, 2]
+其他参数全部保持不变（从现有 config 读取）。
+
+4.2 SHORT（只优化 short 专用参数；如果项目已有 short 参数命名空间就复用，没有则在 optimizer 内部构造 params 并传给引擎）
+Short 需要更苛刻过滤，候选参数：
+- minRSIToShort： [40, 55]
+- maxDownDist20Entry： [-10%, -5%]（存为 -0.10~-0.05）
+- cooldownMs： [60s, 180s]
+- timeStopBars： [8, 18]
+- hardExitAboveEma20： true/false（默认 true）
+- tp1Pct/tp2Pct/runnerPct（需合计=1）：
+  - tp1 0.4~0.6、tp2 0.2~0.4、runner 余下
+- s1.wickBodyRatio： [1.6, 2.2]
+- s2.breakdownVolMultiplier： [1.1, 1.6]
+其余 short 参数保持默认（若无默认则用一套 conservative baseline）。
+注意：short 的 riskPerTrade 默认更小（例如 0.01），但这只是 optimizer 内回测参数，不要写回全局 paper 设置，除非 Adopt Winner 时明确写入 intelSettings.optimizer.shortRiskProfile。
+
+========================
+5) 回测与评分（必须）
+========================
+- 时间周期：30m
+- 数据：最近 days 天
+- 标的：Top 24h 涨幅合约榜（USDT-M）取 topK（你项目已有 top endpoint 就复用）
+- Walk-forward：
+  - 按 trainDays/testDays/stepDays 滚动
+  - 每个窗口输出 metrics
+  - 最终用窗口聚合指标做排名（避免过拟合）
+- 输出 metrics（至少）：
+  - returnPct（窗口 & 总体）
+  - maxDDPct
+  - trades
+  - winRate
+  - profitFactor
+  - feesRatio（fee/ grossProfit）
+  - score
+
+评分函数（固定，不让 UI 改，确保一致）：
+scoreWindow = returnPct - 1.5*maxDDPct + 0.2*ln(trades+1) - 0.8*feesRatio
+最终 score = median(scoreWindow) + 0.3 * (positiveWindowRatio - 0.5)
+
+硬门槛（过滤掉再排名）：
+- tradesTotal >= 20
+- maxDDPct <= 30%
+- feesRatio <= 0.30
+
+========================
+6) Job 并发、缓存与速率限制（必须）
+========================
+- 同一时间最多跑 1 个 job（或 LONG/SHORT 各 1 个），避免 Replit 卡死
+- Kline 拉取必须做缓存（按 symbol+interval+timeRange key 缓存到内存，TTL 5min；可选写入 /data/cache.json）
+- 严格速率限制：每秒最多 5 次 kline 请求（与你 config.klineFetchRateLimitPerSecond 一致）
+- 如果 Binance 返回错误，SSE 推送 error 并优雅结束 job
+
+========================
+7) 设置写入（必须：只写 InTeL 命名空间）
+========================
+- settings 存储位置沿用你项目现有方式（/data/settings.json 或 /api/settings）。
+- Adopt Winner 只写：
+intelSettings.optimizer = {
+  longWinner: { params, metrics, adoptedAt },
+  shortWinner: { params, metrics, adoptedAt },
+  presets: [ ... ]
+}
+不得改动现有 paper.exitPlan、paper、regime 等全局字段（除非项目本来就是 InTeL 独立字段；总之不能影响其他页面）。
+
+========================
+8) 最终交付（必须输出完整文件）
+========================
+请输出你新增/修改的所有文件完整内容（不是片段）：
+- /public/optimizer.html
+- /public/optimizer.js
+- /public/optimizer.css（如需）
+- /server/optimizer/optimizerRunner.js
+- /server/optimizer/backtestAdapter.js
+- /server/optimizer/binanceData.js
+- /server/routes/optimizerRoutes.js（或把路由挂到现有 server.js，但尽量用独立路由文件）
+- 以及 server.js 的最小挂载改动（仅新增 route，不改原有路由行为）
+
+最后请给我：
+- 如何打开 optimizer 页面（URL）
+- 如何跑 Long/Short
+- Adopt Winner 写入的 settings key 路径
+- 明确说明：未修改任何现有策略逻辑，未影响其他页面
+
+现在开始实现并输出所有相关文件内容。

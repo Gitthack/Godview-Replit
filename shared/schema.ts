@@ -785,3 +785,165 @@ export const equitySnapshots = pgTable("equity_snapshots", {
 
 export const insertEquitySnapshotSchema = createInsertSchema(equitySnapshots).omit({ id: true });
 export type InsertEquitySnapshot = z.infer<typeof insertEquitySnapshotSchema>;
+
+// ============ Optimizer Types ============
+
+export type OptimizerSide = "LONG" | "SHORT";
+export type OptimizerJobStatus = "pending" | "running" | "completed" | "failed";
+export type OptimizerStage = "fetching_symbols" | "fetching_klines" | "running_backtest" | "scoring" | "done" | "error";
+
+export interface LongParamsRange {
+  entryMaxRSI: [number, number];
+  entryMaxDist20: [number, number];
+  volMultiplier: [number, number];
+  rangeMax: [number, number];
+  squeezeRatio: [number, number];
+  peakZoneBuffer: [number, number];
+  emaRetestBand: [number, number];
+  stallBars: [number, number];
+  stallExitPct: [number, number];
+  runnerConfirmBars: [number, number];
+}
+
+export interface ShortParamsRange {
+  minRSIToShort: [number, number];
+  maxDownDist20Entry: [number, number];
+  cooldownMs: [number, number];
+  timeStopBars: [number, number];
+  hardExitAboveEma20: boolean;
+  tp1Pct: [number, number];
+  tp2Pct: [number, number];
+  wickBodyRatio: [number, number];
+  breakdownVolMultiplier: [number, number];
+}
+
+export interface LongParams {
+  entryMaxRSI: number;
+  entryMaxDist20: number;
+  volMultiplier: number;
+  rangeMax: number;
+  squeezeRatio: number;
+  peakZoneBuffer: number;
+  emaRetestBand: number;
+  stallBars: number;
+  stallExitPct: number;
+  runnerConfirmBars: number;
+}
+
+export interface ShortParams {
+  minRSIToShort: number;
+  maxDownDist20Entry: number;
+  cooldownMs: number;
+  timeStopBars: number;
+  hardExitAboveEma20: boolean;
+  tp1Pct: number;
+  tp2Pct: number;
+  runnerPct: number;
+  wickBodyRatio: number;
+  breakdownVolMultiplier: number;
+}
+
+export interface WalkForwardConfig {
+  trainDays: number;
+  testDays: number;
+  stepDays: number;
+}
+
+export interface BacktestMetrics {
+  returnPct: number;
+  maxDDPct: number;
+  trades: number;
+  winRate: number;
+  profitFactor: number;
+  feesRatio: number;
+  score: number;
+}
+
+export interface OptimizerResult {
+  rank: number;
+  params: LongParams | ShortParams;
+  metrics: BacktestMetrics;
+  windowScores: number[];
+}
+
+export interface OptimizerJobRequest {
+  side: OptimizerSide;
+  days: number;
+  topK: number;
+  interval: string;
+  numCandidates: number;
+  walkforward: WalkForwardConfig;
+  includeFunding: boolean;
+}
+
+export interface OptimizerProgress {
+  jobId: string;
+  progress: number;
+  stage: OptimizerStage;
+  log: string;
+  partialResults?: OptimizerResult[];
+}
+
+export interface OptimizerJobState {
+  jobId: string;
+  status: OptimizerJobStatus;
+  side: OptimizerSide;
+  request: OptimizerJobRequest;
+  progress: number;
+  stage: OptimizerStage;
+  logs: string[];
+  symbols: string[];
+  results: OptimizerResult[];
+  startedAt: number;
+  completedAt?: number;
+  error?: string;
+}
+
+export interface OptimizerWinner {
+  params: LongParams | ShortParams;
+  metrics: BacktestMetrics;
+  adoptedAt: number;
+}
+
+export interface OptimizerPreset {
+  name: string;
+  side: OptimizerSide;
+  params: LongParams | ShortParams;
+  metrics: BacktestMetrics;
+  createdAt: number;
+}
+
+export interface IntelOptimizerSettings {
+  longWinner?: OptimizerWinner;
+  shortWinner?: OptimizerWinner;
+  presets: OptimizerPreset[];
+}
+
+export const optimizerJobRequestSchema = z.object({
+  side: z.enum(["LONG", "SHORT"]),
+  days: z.number().min(7).max(180).default(60),
+  topK: z.number().min(5).max(50).default(30),
+  interval: z.literal("30m").default("30m"),
+  numCandidates: z.number().min(10).max(200).default(80),
+  walkforward: z.object({
+    trainDays: z.number().min(7).max(90).default(30),
+    testDays: z.number().min(3).max(30).default(7),
+    stepDays: z.number().min(1).max(14).default(7),
+  }),
+  includeFunding: z.boolean().default(false),
+});
+
+export const optimizerAdoptSchema = z.object({
+  side: z.enum(["LONG", "SHORT"]),
+  params: z.record(z.unknown()),
+  metrics: z.object({
+    returnPct: z.number(),
+    maxDDPct: z.number(),
+    trades: z.number(),
+    winRate: z.number(),
+    profitFactor: z.number(),
+    feesRatio: z.number(),
+    score: z.number(),
+  }),
+  presetName: z.string().optional(),
+});
