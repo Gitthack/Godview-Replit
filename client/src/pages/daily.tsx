@@ -97,60 +97,58 @@ export default function Daily() {
   const AccountIcon = ACCOUNTS.find(a => a.id === selectedAccount)?.icon || Wallet;
 
   return (
-    <div className="p-4 max-w-7xl mx-auto space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <Activity className="w-6 h-6 text-primary" />
-          <h1 className="text-2xl font-bold">Daily Live P&L</h1>
-          <Badge className="bg-yellow-500/20 text-yellow-400 border-yellow-500/30">
-            SIMULATION ONLY
-          </Badge>
-        </div>
-        <div className="flex items-center gap-3">
-          <Select value={selectedAccount} onValueChange={setSelectedAccount}>
-            <SelectTrigger className="w-[160px]" data-testid="select-account">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ACCOUNTS.map(acc => (
-                <SelectItem key={acc.id} value={acc.id}>
-                  <div className="flex items-center gap-2">
-                    <acc.icon className={`w-4 h-4 ${acc.color}`} />
-                    {acc.name}
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={selectedDay} onValueChange={setSelectedDay}>
-            <SelectTrigger className="w-[140px]" data-testid="select-day">
-              <SelectValue placeholder="Select day" />
-            </SelectTrigger>
-            <SelectContent>
-              {days?.map(day => (
-                <SelectItem key={day} value={day}>{day}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            size="sm"
-            variant={state?.account?.autoEnabled ? "default" : "outline"}
-            onClick={() => toggleMutation.mutate()}
-            disabled={toggleMutation.isPending}
-            data-testid="button-toggle-auto"
-          >
-            {state?.account?.autoEnabled ? (
-              <>
-                <Pause className="w-4 h-4 mr-1" /> Pause Auto
-              </>
-            ) : (
-              <>
-                <Play className="w-4 h-4 mr-1" /> Resume Auto
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={Activity}
+        title="Daily Live P&L"
+        badge={{ text: "SIMULATION ONLY", variant: "warning" }}
+        actions={
+          <>
+            <Select value={selectedAccount} onValueChange={setSelectedAccount}>
+              <SelectTrigger className="w-[160px]" data-testid="select-account">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ACCOUNTS.map(acc => (
+                  <SelectItem key={acc.id} value={acc.id}>
+                    <div className="flex items-center gap-2">
+                      <acc.icon className={`w-4 h-4 ${acc.color}`} />
+                      {acc.name}
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={selectedDay} onValueChange={setSelectedDay}>
+              <SelectTrigger className="w-[140px]" data-testid="select-day">
+                <SelectValue placeholder="Select day" />
+              </SelectTrigger>
+              <SelectContent>
+                {days?.map(day => (
+                  <SelectItem key={day} value={day}>{day}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              size="sm"
+              variant={state?.account?.autoEnabled ? "default" : "outline"}
+              onClick={() => toggleMutation.mutate()}
+              disabled={toggleMutation.isPending}
+              data-testid="button-toggle-auto"
+            >
+              {state?.account?.autoEnabled ? (
+                <>
+                  <Pause className="w-4 h-4 mr-1" /> Pause Auto
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 mr-1" /> Resume Auto
+                </>
+              )}
+            </Button>
+          </>
+        }
+      />
 
       {alerts.length > 0 && (
         <div className="space-y-2">
@@ -364,7 +362,7 @@ export default function Daily() {
           Select a day to view performance
         </div>
       )}
-    </div>
+    </PageContainer>
   );
 }
 

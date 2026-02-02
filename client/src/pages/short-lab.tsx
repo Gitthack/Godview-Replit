@@ -580,12 +580,12 @@ export default function ShortLabPage() {
 
   if (isLoading || !state) {
     return (
-      <div className="p-4 space-y-4">
+      <PageContainer>
         <Skeleton className="h-8 w-48" />
         <div className="grid grid-cols-4 gap-4">
           {[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-20" />)}
         </div>
-      </div>
+      </PageContainer>
     );
   }
 
@@ -597,85 +597,83 @@ export default function ShortLabPage() {
   const winRate = state.winRate ?? 0;
 
   return (
-    <div className="p-4 space-y-4 min-h-screen bg-background">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Beaker className="h-6 w-6 text-red-400" />
-          <h1 className="text-2xl font-bold">Short Lab (Paper)</h1>
-          <Badge variant="outline" className="text-orange-400 border-orange-400">
-            <AlertTriangle className="h-3 w-3 mr-1" />
-            SIMULATION ONLY
-          </Badge>
-        </div>
-        <div className="flex items-center gap-2">
-          <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" size="sm" data-testid="button-settings">
-                <Settings className="h-4 w-4 mr-1" />
-                Settings
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Short Lab Settings</DialogTitle>
-                <DialogDescription>
-                  Configure strategy parameters, entry filters, and exit rules
-                </DialogDescription>
-              </DialogHeader>
-              {state.settings && (
-                <SettingsPanel 
-                  settings={state.settings} 
-                  onSave={(newSettings) => updateSettingsMutation.mutate(newSettings)}
-                />
-              )}
-            </DialogContent>
-          </Dialog>
-
-          <Button
-            variant={state.autoEnabled ? "outline" : "default"}
-            size="sm"
-            onClick={() => toggleAutoMutation.mutate()}
-            disabled={toggleAutoMutation.isPending}
-            data-testid="button-toggle-auto"
-          >
-            {state.autoEnabled ? (
-              <>
-                <Pause className="h-4 w-4 mr-1" />
-                Pause Auto
-              </>
-            ) : (
-              <>
-                <Play className="h-4 w-4 mr-1" />
-                Resume Auto
-              </>
-            )}
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => resetMutation.mutate()}
-            disabled={resetMutation.isPending}
-            data-testid="button-reset"
-          >
-            <RotateCcw className="h-4 w-4 mr-1" />
-            Reset
-          </Button>
-
-          {state.positions.length > 0 && (
+    <PageContainer>
+      <PageHeader
+        icon={Beaker}
+        title="Short Lab (Paper)"
+        subtitle="Short-only trading simulation"
+        badge={{
+          text: "SIMULATION ONLY",
+          variant: "warning"
+        }}
+        actions={
+          <>
+            <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="button-settings">
+                  <Settings className="h-4 w-4 mr-1" />
+                  Settings
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Short Lab Settings</DialogTitle>
+                  <DialogDescription>
+                    Configure strategy parameters, entry filters, and exit rules
+                  </DialogDescription>
+                </DialogHeader>
+                {state.settings && (
+                  <SettingsPanel 
+                    settings={state.settings} 
+                    onSave={(newSettings) => updateSettingsMutation.mutate(newSettings)}
+                  />
+                )}
+              </DialogContent>
+            </Dialog>
             <Button
-              variant="destructive"
+              variant={state.autoEnabled ? "outline" : "default"}
               size="sm"
-              onClick={() => closeAllMutation.mutate()}
-              disabled={closeAllMutation.isPending}
-              data-testid="button-close-all"
+              onClick={() => toggleAutoMutation.mutate()}
+              disabled={toggleAutoMutation.isPending}
+              data-testid="button-toggle-auto"
             >
-              <XCircle className="h-4 w-4 mr-1" />
-              Close All
+              {state.autoEnabled ? (
+                <>
+                  <Pause className="h-4 w-4 mr-1" />
+                  Pause Auto
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4 mr-1" />
+                  Resume Auto
+                </>
+              )}
             </Button>
-          )}
-        </div>
-      </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => resetMutation.mutate()}
+              disabled={resetMutation.isPending}
+              data-testid="button-reset"
+            >
+              <RotateCcw className="h-4 w-4 mr-1" />
+              Reset
+            </Button>
+            {state.positions.length > 0 && (
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => closeAllMutation.mutate()}
+                disabled={closeAllMutation.isPending}
+                data-testid="button-close-all"
+              >
+                <XCircle className="h-4 w-4 mr-1" />
+                Close All
+              </Button>
+            )}
+          </>
+        }
+      />
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <StatCard
@@ -797,6 +795,6 @@ export default function ShortLabPage() {
           </CardContent>
         </Card>
       </div>
-    </div>
+    </PageContainer>
   );
 }

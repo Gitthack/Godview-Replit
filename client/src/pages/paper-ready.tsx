@@ -205,7 +205,7 @@ export default function PaperReady() {
 
   if (isLoading) {
     return (
-      <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <PageContainer>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((i) => (
             <Skeleton key={i} className="h-20" />
@@ -213,26 +213,21 @@ export default function PaperReady() {
         </div>
         <Skeleton className="h-48" />
         <Skeleton className="h-96" />
-      </main>
+      </PageContainer>
     );
   }
 
   return (
-    <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Zap className="w-6 h-6 text-primary" />
-            Paper Trading (1K 20x)
-          </h1>
-          <p className="text-sm text-muted-foreground">Simulated trading - Ready signal auto-entry</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge className={state?.isPaused ? "bg-yellow-500/20 text-yellow-400" : "bg-emerald-500/20 text-emerald-400"}>
-            {state?.isPaused ? "PAUSED" : "AUTO TRADING"}
-          </Badge>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={Zap}
+        title="Paper Trading (1K 20x)"
+        subtitle="Simulated trading - Ready signal auto-entry"
+        badge={{
+          text: state?.isPaused ? "PAUSED" : "AUTO TRADING",
+          variant: state?.isPaused ? "warning" : "success"
+        }}
+      />
 
       <Card className="border-yellow-500/30 bg-yellow-500/5">
         <CardContent className="p-3">
@@ -519,6 +514,6 @@ export default function PaperReady() {
           )}
         </CardContent>
       </Card>
-    </main>
+    </PageContainer>
   );
 }

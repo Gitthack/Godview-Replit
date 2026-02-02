@@ -4,6 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { PageContainer } from "@/components/ui/page-container";
+import { PageHeader } from "@/components/ui/page-header";
 import { TrendingUp, TrendingDown, Activity, AlertCircle, Zap, Coins } from "lucide-react";
 import type { TopMover, KlineData } from "@shared/schema";
 import { ChartModal } from "@/components/chart-modal";
@@ -203,35 +205,31 @@ export default function Watchlist() {
   const readySignals = topMovers?.filter(m => m.signal.color === "GREEN" || m.signal.color === "YELLOW") || [];
 
   return (
-    <div className="min-h-screen bg-background p-4 md:p-6">
-      <div className="max-w-4xl mx-auto space-y-6">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">GodViews</h1>
-              <p className="text-sm text-muted-foreground">
-                Real-time monitoring of USDT-M perpetual contracts with pre-rise signal detection
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Activity className="w-3 h-3" />
-              <span>Last update: {dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : "-"}</span>
-            </div>
+    <PageContainer>
+      <PageHeader
+        icon={Activity}
+        title="GodViews"
+        subtitle="Real-time monitoring of USDT-M perpetual contracts with pre-rise signal detection"
+        actions={
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Activity className="w-3 h-3" />
+            <span>Last update: {dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : "-"}</span>
           </div>
+        }
+      />
 
-          <Card className="bg-muted/30 border-border">
-            <CardContent className="p-3">
-              <div className="flex items-center gap-2 text-xs">
-                <AlertCircle className="w-4 h-4 text-primary" />
-                <span className="text-muted-foreground">
-                  This is a <strong className="text-foreground">simulation tool</strong>. Data from Binance testnet API for display and strategy simulation.
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+      <Card className="bg-muted/30 border-border">
+        <CardContent className="p-3">
+          <div className="flex items-center gap-2 text-xs">
+            <AlertCircle className="w-4 h-4 text-primary" />
+            <span className="text-muted-foreground">
+              This is a <strong className="text-foreground">simulation tool</strong>. Data from Binance testnet API for display and strategy simulation.
+            </span>
+          </div>
+        </CardContent>
+      </Card>
 
-        <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-4 gap-3">
           <Card className="bg-card">
             <CardContent className="p-3 text-center">
               <div className="text-2xl font-bold font-mono">{topMovers?.length || 0}</div>
@@ -363,6 +361,6 @@ export default function Watchlist() {
         isLoading={klineLoading}
         onClose={() => setSelectedSymbol(null)}
       />
-    </div>
+    </PageContainer>
   );
 }

@@ -21,6 +21,12 @@ Preferred communication style: Simple, everyday language.
 - **UI Components**: shadcn/ui component library built on Radix UI primitives
 - **Styling**: Tailwind CSS with CSS variables for theming (dark trading theme)
 - **Charts**: TradingView lightweight-charts loaded via CDN for candlestick visualization
+- **Typography**: Inter (sans-serif) for UI text, JetBrains Mono (monospace) for numbers/code
+
+**Shared UI Components** (in `client/src/components/ui/`):
+- `PageContainer`: Standardized page wrapper with consistent max-width (7xl), responsive padding, and spacing
+- `PageHeader`: Unified header with icon, title, subtitle, optional badge, and action slot
+- `StatCard`: Reusable metric card with label, value, optional subtitle, icon, and trend indicator
 
 The frontend consists of the following pages:
 1. **Watchlist**: Displays top movers with signal indicators, click-to-view chart modals

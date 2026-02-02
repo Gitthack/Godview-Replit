@@ -465,36 +465,29 @@ export default function PaperAccount() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background p-4 md:p-6">
-        <div className="max-w-6xl mx-auto space-y-6">
-          <Skeleton className="h-8 w-64" />
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-24" />
-            ))}
-          </div>
-          <Skeleton className="h-96" />
+      <PageContainer>
+        <Skeleton className="h-8 w-64" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-24" />
+          ))}
         </div>
-      </div>
+        <Skeleton className="h-96" />
+      </PageContainer>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background p-3 sm:p-4 md:p-6">
-      <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">InTeL</h1>
-            <p className="text-xs sm:text-sm text-muted-foreground">
-              Auto signal entries with Exit Plan (TP1/TP2/Runner/Stall)
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge className={`${state?.isPaused ? "bg-yellow-500/20 text-yellow-400" : "bg-emerald-500/20 text-emerald-400"} border-0`}>
-              {state?.isPaused ? "Paused" : "Active"}
-            </Badge>
-          </div>
-        </div>
+    <PageContainer>
+      <PageHeader
+        icon={Wallet}
+        title="InTeL"
+        subtitle="Auto signal entries with Exit Plan (TP1/TP2/Runner/Stall)"
+        badge={{
+          text: state?.isPaused ? "Paused" : "Active",
+          variant: state?.isPaused ? "warning" : "success"
+        }}
+      />
 
         <Card className="bg-muted/30 border-border">
           <CardContent className="p-3">
@@ -688,7 +681,6 @@ export default function PaperAccount() {
             )}
           </CardContent>
         </Card>
-      </div>
-    </div>
+    </PageContainer>
   );
 }
