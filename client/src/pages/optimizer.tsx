@@ -343,13 +343,44 @@ export default function Optimizer() {
 }
 
 function ResultRow({ result, side }: { result: OptimizerResult; side: "LONG" | "SHORT" }) {
-  const { metrics, rank } = result;
+  const { toast } = useToast();
+  const [adopted, setAdopted] = useState(false);
+  const [adopting, setAdopting] = useState(false);
+  const { metrics, rank, params } = result;
   const returnPct = metrics?.returnPct ?? 0;
   const maxDD = metrics?.maxDDPct ?? 0;
   const trades = metrics?.trades ?? 0;
   const winRate = metrics?.winRate ?? 0;
   const pf = metrics?.profitFactor ?? 0;
   const score = metrics?.score ?? 0;
+
+  const handleAdopt = async () => {
+    setAdopting(true);
+    try {
+      const res = await apiRequest("POST", "/api/optimizer/adopt", {
+        side,
+        params,
+        metrics,
+      });
+      if (res.ok) {
+        setAdopted(true);
+        toast({
+          title: "Parameters Adopted!",
+          description: `${side} strategy params saved. Return: ${returnPct.toFixed(1)}%, Score: ${score.toFixed(1)}`,
+        });
+      } else {
+        throw new Error("Failed to adopt");
+      }
+    } catch (err) {
+      toast({
+        title: "Adoption Failed",
+        description: "Could not save parameters",
+        variant: "destructive",
+      });
+    } finally {
+      setAdopting(false);
+    }
+  };
 
   return (
     <tr className="border-b border-border/50 hover-elevate">
@@ -377,11 +408,17 @@ function ResultRow({ result, side }: { result: OptimizerResult; side: "LONG" | "
       <td className="py-2 px-3 text-center">
         <Button 
           size="sm" 
-          variant="outline"
+          variant={adopted ? "default" : "outline"}
+          onClick={handleAdopt}
+          disabled={adopting || adopted}
           data-testid={`button-adopt-${rank}`}
         >
-          <CheckCircle2 className="h-3 w-3 mr-1" />
-          Adopt
+          {adopting ? (
+            <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+          ) : (
+            <CheckCircle2 className="h-3 w-3 mr-1" />
+          )}
+          {adopted ? "Adopted" : "Adopt"}
         </Button>
       </td>
     </tr>

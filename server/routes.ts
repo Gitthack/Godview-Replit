@@ -844,5 +844,34 @@ export async function registerRoutes(
     }
   });
 
+  const adoptedParams: { LONG: any; SHORT: any } = { LONG: null, SHORT: null };
+
+  app.post("/api/optimizer/adopt", async (req, res) => {
+    try {
+      const { side, params, metrics } = req.body;
+      if (!side || !params || !metrics) {
+        return res.status(400).json({ error: "Missing side, params, or metrics" });
+      }
+      
+      adoptedParams[side as "LONG" | "SHORT"] = {
+        params,
+        metrics,
+        adoptedAt: Date.now(),
+      };
+      
+      console.log(`[OPTIMIZER] Adopted ${side} params:`, JSON.stringify(params));
+      console.log(`[OPTIMIZER] ${side} metrics: Return ${metrics.returnPct?.toFixed(2)}%, Score ${metrics.score?.toFixed(2)}`);
+      
+      res.json({ success: true, side, adoptedAt: adoptedParams[side as "LONG" | "SHORT"].adoptedAt });
+    } catch (error: any) {
+      console.error("Error adopting optimizer params:", error);
+      res.status(500).json({ error: error.message || "Failed to adopt params" });
+    }
+  });
+
+  app.get("/api/optimizer/adopted", async (req, res) => {
+    res.json(adoptedParams);
+  });
+
   return httpServer;
 }
