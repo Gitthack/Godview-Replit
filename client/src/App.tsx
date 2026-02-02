@@ -10,6 +10,7 @@ import PaperReady from "@/pages/paper-ready";
 import PaperBi from "@/pages/paper-bi";
 import ShortLab from "@/pages/short-lab";
 import Daily from "@/pages/daily";
+import Optimizer from "@/pages/optimizer";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -21,6 +22,7 @@ function Router() {
       <Route path="/paper-bi" component={PaperBi} />
       <Route path="/short-lab" component={ShortLab} />
       <Route path="/daily" component={Daily} />
+      <Route path="/optimizer" component={Optimizer} />
       <Route component={NotFound} />
     </Switch>
   );

@@ -1,10 +1,10 @@
 import { config } from "../config";
 import { calculateEMA, calculateRSI, calculateSignal } from "../indicators";
 import { classifyRegime, checkEntryFilter } from "../strategy";
-import { RawKline } from "../binance";
+import type { RawKline } from "../binance";
 import type { LongParams, ShortParams, BacktestMetrics, Kline } from "@shared/schema";
 
-export { RawKline };
+export type { RawKline };
 
 interface BacktestPosition {
   symbol: string;

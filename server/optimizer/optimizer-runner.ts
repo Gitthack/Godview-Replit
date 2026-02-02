@@ -14,9 +14,9 @@ import {
   runShortBacktest, 
   generateLongParams, 
   generateShortParams,
-  scoreMetrics,
-  RawKline
+  scoreMetrics
 } from "./backtest-engine";
+import type { RawKline } from "../binance";
 import { fetchKlinesForOptimizer, get24hrTickers } from "../binance";
 
 const activeJobs = new Map<string, OptimizerJobState>();
