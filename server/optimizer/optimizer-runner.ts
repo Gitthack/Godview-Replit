@@ -114,12 +114,23 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     const numParams = isLong ? longParamSets.length : shortParamSets.length;
 
     const { trainDays, testDays, stepDays } = request.walkforward;
-    const totalDays = request.days;
-    const numWindows = Math.max(1, Math.floor((totalDays - trainDays - testDays) / stepDays) + 1);
+
+    let dataStartTime = Infinity;
+    let dataEndTime = 0;
+    const klinesEntries = Array.from(symbolKlines.entries());
+    for (const [_, klines] of klinesEntries) {
+      if (klines.length > 0) {
+        dataStartTime = Math.min(dataStartTime, klines[0].openTime);
+        dataEndTime = Math.max(dataEndTime, klines[klines.length - 1].closeTime);
+      }
+    }
+    
+    const actualDataDays = Math.floor((dataEndTime - dataStartTime) / (24 * 60 * 60 * 1000));
+    const numWindows = Math.max(1, Math.floor((actualDataDays - trainDays - testDays) / stepDays) + 1);
 
     sendProgress(job.jobId, {
       stage: "running_backtest" as OptimizerStage,
-      log: `Testing ${numParams} parameter sets across ${numWindows} walk-forward windows...`,
+      log: `Testing ${numParams} parameter sets across ${numWindows} walk-forward windows (${actualDataDays} days of data)...`,
       progress: 20,
     });
 
@@ -129,9 +140,9 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     }
 
     for (let w = 0; w < numWindows; w++) {
-      const windowStart = Date.now() - (totalDays - w * stepDays) * 24 * 60 * 60 * 1000;
+      const windowStart = dataStartTime + w * stepDays * 24 * 60 * 60 * 1000;
       const trainEnd = windowStart + trainDays * 24 * 60 * 60 * 1000;
-      const testEnd = trainEnd + testDays * 24 * 60 * 60 * 1000;
+      const testEnd = Math.min(trainEnd + testDays * 24 * 60 * 60 * 1000, dataEndTime);
 
       const trainResults: { index: number; score: number }[] = [];
       
@@ -198,8 +209,7 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
       progress: 90,
     });
 
-    const now = Date.now();
-    const finalTestStart = now - testDays * 24 * 60 * 60 * 1000;
+    const finalTestStart = dataEndTime - testDays * 24 * 60 * 60 * 1000;
     
     const topCandidates = aggregatedResults.slice(0, 10);
     const results: OptimizerResult[] = [];
@@ -207,8 +217,8 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     for (let rank = 0; rank < topCandidates.length; rank++) {
       const candidate = topCandidates[rank];
       const metrics = isLong
-        ? runLongBacktest(symbolKlines, candidate.params as LongParams, finalTestStart, now)
-        : runShortBacktest(symbolKlines, candidate.params as ShortParams, finalTestStart, now);
+        ? runLongBacktest(symbolKlines, candidate.params as LongParams, finalTestStart, dataEndTime)
+        : runShortBacktest(symbolKlines, candidate.params as ShortParams, finalTestStart, dataEndTime);
       
       results.push({
         rank: rank + 1,

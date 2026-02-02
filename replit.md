@@ -35,6 +35,7 @@ The frontend consists of the following pages:
 4. **Paper Bi**: 15x bidirectional (long/short) paper trading
 5. **Short Lab**: Short-only paper trading for testing short strategies
 6. **Daily P&L Dashboard**: Real-time daily performance monitoring across all accounts
+7. **Strategy Optimizer**: Walk-forward parameter optimization for LONG and SHORT strategies
 
 ### Backend Architecture
 - **Runtime**: Node.js with Express 5
@@ -137,6 +138,29 @@ The Daily P&L Dashboard (`/daily`) provides real-time monitoring of all paper tr
 - `GET /api/daily/days` - List recent 14 days
 - `GET /api/daily/state?account=X&day=YYYY-MM-DD` - Daily statistics
 - `POST /api/daily/toggle?account=X` - Pause/Resume auto trading
+
+### Strategy Optimizer
+The Strategy Optimizer (`/optimizer`) provides walk-forward parameter optimization for LONG and SHORT strategies with SSE streaming for real-time progress updates.
+
+**Key Modules:**
+- `server/optimizer/backtest-engine.ts`: Historical backtesting engine for LONG and SHORT strategies
+- `server/optimizer/optimizer-runner.ts`: Job management and SSE streaming
+
+**Configuration Options:**
+- Strategy Side: LONG or SHORT
+- Data Days: 7-180 days of historical data
+- Top K Symbols: 5-50 symbols by volume
+- Candidates: 10-200 parameter sets to test
+- Walk-Forward Settings: Train days, test days, step days
+
+**Scoring Formula:**
+`score = returnPct - 1.5*maxDD + 0.2*log(trades) - 0.8*feesRatio`
+
+**API Endpoints:**
+- `POST /api/optimizer/start` - Start new optimization job
+- `GET /api/optimizer/status/:jobId` - Get job status and results
+- `GET /api/optimizer/jobs` - List all optimization jobs
+- `GET /api/optimizer/stream/:jobId` - SSE stream for real-time progress
 
 ### Build System
 - Development: `tsx` for direct TypeScript execution with Vite dev server

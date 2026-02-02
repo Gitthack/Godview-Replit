@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageContainer } from "@/components/ui/page-container";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
 import { 
   Settings2, Play, RefreshCw, TrendingUp, TrendingDown, 
   Activity, Target, BarChart3, CheckCircle2, XCircle, Loader2
@@ -29,6 +30,7 @@ const STAGE_LABELS: Record<string, string> = {
 
 export default function Optimizer() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [side, setSide] = useState<"LONG" | "SHORT">("LONG");
   const [days, setDays] = useState(60);
   const [topK, setTopK] = useState(30);
@@ -104,6 +106,17 @@ export default function Optimizer() {
       setActiveJobId(data.jobId);
       setLogs([]);
       queryClient.invalidateQueries({ queryKey: ["/api/optimizer/jobs"] });
+      toast({
+        title: "Optimization Started",
+        description: `Job ${data.jobId} is now running`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to Start",
+        description: error.message || "Failed to start optimization job",
+        variant: "destructive",
+      });
     },
   });
 
