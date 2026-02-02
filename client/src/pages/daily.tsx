@@ -170,7 +170,7 @@ export default function Daily() {
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading...</div>
-      ) : state ? (
+      ) : state && state.today ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <StatCard
