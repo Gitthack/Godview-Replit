@@ -353,7 +353,6 @@ export default function Watchlist() {
             </ScrollArea>
           </CardContent>
         </Card>
-      </div>
 
       <ChartModal
         symbol={selectedSymbol}
