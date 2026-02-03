@@ -364,4 +364,13 @@
     animation: heartbeat 1.5s ease-in-out infinite;
     text-shadow: 0 0 8px rgba(248, 113, 113, 0.4);
   }
+
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
 }
