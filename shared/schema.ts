@@ -1011,3 +1011,178 @@ export const optimizerAdoptSchema = z.object({
   }),
   presetName: z.string().optional(),
 });
+
+// ==================== OPTIMIZER PRO TYPES ====================
+export type PriceMode = "NEXT_OPEN" | "MARK_PRICE";
+
+export interface CostModel {
+  feeRate: number;           // maker/taker fee rate (e.g., 0.0004)
+  slippageBase: number;      // base slippage in bps (e.g., 2)
+  slippageK: number;         // dynamic factor: slippage = base + k * ATR/price
+  includeFunding: boolean;   // whether to include funding rate impact
+  fundingMode: "HISTORICAL" | "APPROXIMATE"; // historical = real data, approximate = current rate prorated
+}
+
+export interface ProCostBreakdown {
+  totalFeeCost: number;
+  totalSlippageCost: number;
+  totalFundingCost: number;
+  avgSlippageBps: number;
+  fundingEventsCount: number;
+  netCostPct: number;        // total costs as % of starting equity
+}
+
+export interface ValidationReport {
+  passed: boolean;
+  minTrades: { required: number; actual: number; passed: boolean };
+  maxDrawdown: { required: number; actual: number; passed: boolean };
+  minWinRate: { required: number; actual: number; passed: boolean };
+  minScore: { required: number; actual: number; passed: boolean };
+  maxFeesRatio: { required: number; actual: number; passed: boolean };
+  stabilityAcrossWindows: { required: number; actual: number; passed: boolean };
+  overfitRatio: { required: number; actual: number; passed: boolean };
+  warnings: string[];
+  recommendation: "DEPLOY" | "REVIEW" | "REJECT";
+}
+
+export interface StrategyPackage {
+  id: string;
+  side: OptimizerSide;
+  symbolSet: string[];
+  params: LongParams | ShortParams;
+  costModel: CostModel;
+  validationReport: ValidationReport;
+  metrics: ProBacktestMetrics;
+  createdAt: number;
+  deployedAt?: number;
+  status: "PENDING" | "DEPLOYED" | "REJECTED";
+}
+
+export interface ProBacktestMetrics extends BacktestMetrics {
+  grossReturnPct: number;      // before costs
+  netReturnPct: number;        // after costs
+  costBreakdown: ProCostBreakdown;
+  avgHoldingBars: number;
+  maxConsecutiveLosses: number;
+  sharpeRatio: number;
+  sortino: number;
+  tradesPerDay: number;
+}
+
+export interface DataQualityReport {
+  missingBars: number;
+  timeAlignmentErrors: number;
+  priceMode: PriceMode;
+  dataSource: "LIVE" | "TESTNET";
+  symbolsCovered: number;
+  barsProcessed: number;
+  fundingRatesAvailable: boolean;
+  warnings: string[];
+}
+
+export interface OptimizerProStats {
+  cacheHits: number;
+  diskHits: number;
+  apiFetches: number;
+  retries429: number;
+  avgFetchTimeMs: number;
+  workersUsed: number;
+  totalTimeMs: number;
+  candidatesProcessed: number;
+  symbolsProcessed: number;
+}
+
+export interface OptimizerProJobRequest {
+  side: OptimizerSide;
+  days: number;
+  topK: number;
+  interval: string;
+  numCandidates: number;
+  walkforward: WalkForwardConfig;
+  priceMode: PriceMode;
+  costModel: CostModel;
+  thresholds: ValidationThresholds;
+  accountConfig?: AccountConfig;
+}
+
+export interface ValidationThresholds {
+  minTrades: number;
+  maxDrawdownPct: number;
+  minWinRate: number;
+  minScore: number;
+  maxFeesRatio: number;
+  minStability: number;      // std dev of window scores
+  maxOverfitRatio: number;   // train vs test performance ratio
+}
+
+export interface OptimizerProResult {
+  rank: number;
+  params: LongParams | ShortParams;
+  metrics: ProBacktestMetrics;
+  windowScores: number[];
+  validationReport: ValidationReport;
+  costBreakdown: ProCostBreakdown;
+  diagnostics?: string;
+}
+
+export interface OptimizerProProgress {
+  jobId: string;
+  progress: number;
+  stage: OptimizerStage;
+  log: string;
+  stats?: OptimizerProStats;
+  partialResults?: OptimizerProResult[];
+}
+
+export interface OptimizerProJobState {
+  jobId: string;
+  status: OptimizerJobStatus;
+  side: OptimizerSide;
+  request: OptimizerProJobRequest;
+  progress: number;
+  stage: OptimizerStage;
+  logs: string[];
+  symbols: string[];
+  results: OptimizerProResult[];
+  strategyPackage?: StrategyPackage;
+  startedAt: number;
+  completedAt?: number;
+  error?: string;
+  dataQuality?: DataQualityReport;
+  stats?: OptimizerProStats;
+}
+
+export const costModelSchema = z.object({
+  feeRate: z.number().min(0).max(0.01).default(0.0004),
+  slippageBase: z.number().min(0).max(20).default(2),
+  slippageK: z.number().min(0).max(5).default(0.5),
+  includeFunding: z.boolean().default(false),
+  fundingMode: z.enum(["HISTORICAL", "APPROXIMATE"]).default("APPROXIMATE"),
+});
+
+export const validationThresholdsSchema = z.object({
+  minTrades: z.number().min(1).max(100).default(10),
+  maxDrawdownPct: z.number().min(5).max(50).default(20),
+  minWinRate: z.number().min(0.3).max(0.8).default(0.45),
+  minScore: z.number().min(-10).max(50).default(5),
+  maxFeesRatio: z.number().min(0.05).max(0.5).default(0.15),
+  minStability: z.number().min(0).max(5).default(2),
+  maxOverfitRatio: z.number().min(1).max(5).default(2),
+});
+
+export const optimizerProJobRequestSchema = z.object({
+  side: z.enum(["LONG", "SHORT"]),
+  days: z.number().min(7).max(180).default(60),
+  topK: z.number().min(5).max(50).default(20),
+  interval: z.literal("30m").default("30m"),
+  numCandidates: z.number().min(10).max(200).default(40),
+  walkforward: z.object({
+    trainDays: z.number().min(7).max(90).default(30),
+    testDays: z.number().min(3).max(30).default(7),
+    stepDays: z.number().min(1).max(14).default(7),
+  }),
+  priceMode: z.enum(["NEXT_OPEN", "MARK_PRICE"]).default("NEXT_OPEN"),
+  costModel: costModelSchema,
+  thresholds: validationThresholdsSchema,
+  accountConfig: accountConfigSchema.optional(),
+});
