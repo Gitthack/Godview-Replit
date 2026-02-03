@@ -485,12 +485,14 @@ export default function OptimizerPro() {
               />
             </div>
             <div>
-              <Label htmlFor="maxDD" className="text-xs">Max DD %</Label>
+              <Label htmlFor="maxDD" className="text-xs">Max DD % (5-50)</Label>
               <Input
                 id="maxDD"
                 type="number"
+                min={5}
+                max={50}
                 value={maxDrawdown}
-                onChange={(e) => setMaxDrawdown(parseInt(e.target.value) || 20)}
+                onChange={(e) => setMaxDrawdown(Math.max(5, Math.min(50, parseInt(e.target.value) || 20)))}
                 data-testid="input-pro-maxdd"
               />
             </div>
