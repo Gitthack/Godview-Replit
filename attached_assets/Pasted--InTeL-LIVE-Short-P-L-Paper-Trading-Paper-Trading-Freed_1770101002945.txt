@@ -1,0 +1,143 @@
+你是一个资深量化工程师 + 全栈开发。请在不破坏现有页面与策略（InTeL、LIVE、Short、P&L、Paper Trading、Paper Trading Freedom 等）前提下，新增一个全新页面：Strategy Optimizer Pro（路径：/optimizer_pro 以及静态页 /optimizer_pro.html），用于更快、更稳、更抗过拟合地优化参数，并在通过严格门槛后自动部署到 Live（仅 paper trading 自动启用，真实下单不做）。
+
+核心目标
+- 解决 optimizer 慢、结果不稳定、过拟合、收益虚高（价格/成本不真实）的问题
+- 输出可落地的“可部署策略包”：{side, symbolSet, params, regimeRules, costModel, validationReport}
+- 只有通过门槛才允许自动部署（Auto-Deploy）到 Live 的 paper trading 引擎
+
+必须保持
+1) 现有 Long 策略逻辑与配置不改（只读取）
+2) 现有 Short 页/策略不改（只作为对比）
+3) UI 统一：字体、颜色、间距、卡片风格、按钮样式与当前 InTeL 一致（复用同一套 CSS 变量/组件类）
+4) 所有交易均为模拟（paper trading），不触发真实下单
+
+===============
+A. 数据与价格准确性（关键）
+===============
+请统一所有回测与 live/paper 的价格数据源为 Binance Futures Live API（USDT 永续）：
+- K线：GET /fapi/v1/klines
+- 标记价格：GET /fapi/v1/premiumIndex（或 /fapi/v1/markPrice）
+- 最新价：GET /fapi/v1/ticker/price
+回测执行价格规则（必须一致且可解释）：
+- 入场成交价：默认使用“下一根K线开盘价”近似（避免用信号K线收盘导致未来函数）
+- 如用户开启 mark-price mode：用 markPrice 的时间对齐值近似
+- 退出成交价：触发退出条件后的“下一根K线开盘价”
+请在 Pro 页面新增 “Price Mode”：Next Open / Mark Price
+并在回测报告里记录：priceMode、任何缺失数据、任何时间对齐误差统计
+
+必须加入成本模型（否则收益会虚高）：
+- fee：使用现有 feeRate（maker/taker 简化即可）
+- slippage：动态滑点模型（基础值 + k*ATR/price），可配置 base 与 k
+- funding：加入 funding 影响（可选开关）
+  - 优先：用 Binance /fapi/v1/fundingRate 拉取历史（按 8h 结算）
+  - 若历史接口不可用或过慢：提供“近似 funding 模式”（使用当前 funding rate 估计并按持仓时长折算）
+Pro 页面要展示：Funding Included?、Estimated funding PnL、Slippage cost、Fee cost
+
+===============
+B. 性能优化（工程层）
+===============
+1) 运行 /optimizer_pro 时必须暂停其他后台轮询（top list、klines polling 等），避免抢限频。结束后恢复。
+2) K线磁盘缓存（必须做）：
+   - /data/klines_cache/{symbol}_{interval}_{start}_{end}.json.gz
+   - 支持按需增量拉取（walk-forward 分段拉，不一次性拉 180 天）
+   - 缓存有效期可配置（默认 6h）
+3) Token bucket 限频 + 429 退避重试，避免重试风暴
+4) 并行：使用 worker_threads
+   - 以“参数组合”为任务单位或“symbol”为任务单位（自行选择更优的）
+   - 主线程仅做：任务调度、结果聚合、SSE 推送
+5) 边跑边出结果：SSE（Server-Sent Events）
+   - 前端实时显示：当前阶段、已完成任务数、每symbol耗时、cache hit/miss、429次数
+
+===============
+C. 优化方法（更稳、更抗过拟合）
+===============
+采用“两阶段筛选 + Walk-forward + 保留集验收 + 鲁棒性扰动”的流程：
+
+Stage 0：Symbol 清洗（先过滤垃圾数据）
+- 只用 USDT 永续合约、剔除成交额太低/断档
+- 最少 bars 要求：最近 dataDays 内 bars >= 0.95 * 预期bars
+- 记录被剔除 symbol 的原因（缺数据/断档/成交额太低等）
+
+Stage 1：快速筛选（代理指标）
+- 随机采样 N1 组参数（默认 30）
+- 不做全成本模型，仅做快速“方向一致率/信号质量”代理：
+  - 信号次数 trades >= minTradesQuick（默认 10）
+  - 触发后 nextM bars 的方向一致率
+  - 平均 MAE / MFE
+- 选出 topK1（默认 8）进入 Stage 2
+
+Stage 2：完整回测（真实成本 + walk-forward）
+- 对 topK1 参数做局部搜索（高斯扰动 ±5%/±10%）生成 N2 组（默认 60）
+- 对每组做 walk-forward：
+  - trainDays / testDays / stepDays 使用你现有 UI 输入
+- 评分函数（必须使用综合评分，不可只用 winrate）：
+  Score = (ReturnPct / (MaxDDPct + 1e-6)) * ln(Trades+1) * StabilityPenalty * OOSPenalty
+  其中：
+  - StabilityPenalty：按每个窗口收益方差、胜率方差做惩罚（方差越大惩罚越重）
+  - OOSPenalty：最后 20% 数据作为永不参与搜索的保留集（Holdout），若 holdout 不达标则分数强惩罚或直接淘汰
+
+鲁棒性扰动（Anti-overfit 必须做）
+- 对最终 top3 参数，分别对关键阈值做 ±10% 扰动（每个参数各 4-6 个扰动组合）
+- 若扰动后 Score/Return 崩塌（例如下降 > 40%）视为过拟合，淘汰
+- 报告中要展示：鲁棒性曲线/表格（最少表格）
+
+Regime gating（让参数只在适合行情启用）
+- 在回测中对每个时段判定 regime（Trending / Range / Parabolic）
+- 每个候选参数必须输出：适用 regime 列表（哪些 regime 赚钱、哪些亏）
+- 最终策略包包含：regimeRules
+- Live 时只有 regime 匹配才允许发出 READY 信号
+
+===============
+D. 自动部署（仅 paper trading）
+===============
+新增页面内要有：
+- “Auto-Deploy (Paper Only)” 开关（默认关）
+- 门槛配置（必须可调且有默认值）：
+  - Min Trades >= 30
+  - WinRate >= 50%（可调，但不作为唯一门槛）
+  - ProfitFactor >= 1.20
+  - MaxDD <= 15%
+  - Holdout pass（必须）
+  - Robustness pass（必须）
+- 当某策略通过门槛：
+  - 写入 /data/deployed_strategy.json
+  - Live/Paper 引擎读取该文件并启用（不重启也能热加载，最多 5 秒内生效）
+  - UI 顶部显示 “DEPLOYED ✅” 并展示策略摘要（参数、symbolSet、regimeRules、成本模型开关）
+
+注意：只允许部署到 paper trading，不允许真实下单；如果系统有真实下单代码必须硬禁用。
+
+===============
+E. UI（与 InTeL 统一）
+===============
+页面结构（移动端优先）：
+1) 顶部导航与现有一致，新增一个 tab：Opt Pro
+2) 卡片1：Configuration（side、dataDays、topK symbols、candidates、walk-forward 参数、Price Mode、Cost Model 开关）
+3) 卡片2：Account & Position Sizing（Equity、Leverage、Risk%、Max Positions、Max Margin%）
+4) 卡片3：Start / Running 状态（进度条 + 日志 + 统计）
+5) 结果表：Top 10
+   - Rank | Score | Return% | MaxDD% | Trades | WinRate | PF | Holdout | Robust | Deployable
+6) 点击某条策略：弹出详情 Drawer
+   - 参数明细、regime 表现、成本拆解（fee/slippage/funding）、holdout 结果、鲁棒性结果
+
+===============
+F. 输出与交付
+===============
+请直接在 Replit 项目中新增/修改必要文件，并给出完整文件内容：
+- 新增路由 /optimizer_pro 与静态页 /optimizer_pro.html
+- 后端：新增 optimizerPro service、worker 脚本、缓存模块、SSE endpoint
+- 前端：新增页面、统一样式引用、表格与详情 Drawer
+- 数据：/data 目录下的缓存与部署文件
+并确保：
+- npm install && npm run dev 可运行
+- 运行 Pro 不会影响其他页面正常显示
+- 任何错误（429、缺数据）都要在 UI 显示而不是 silent fail
+
+最后：请在页面底部加入一个 “Diagnostics” 区域，显示：
+- cache hit rate
+- avg ms per symbol
+- total Binance requests
+- 429 count
+- missing bars count
+- price alignment warnings
+
+开始实现。

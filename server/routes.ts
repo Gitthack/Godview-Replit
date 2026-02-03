@@ -27,6 +27,14 @@ import {
   getEnvironmentInfo,
   getGuardHitCount,
 } from "./audit";
+import {
+  createProJob,
+  startProOptimization,
+  getProJob,
+  subscribeToProJob,
+  deployProStrategy,
+} from "./optimizer/optimizer-pro-runner";
+import { optimizerProJobRequestSchema } from "@shared/schema";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
 let signalProcessInterval: ReturnType<typeof setInterval> | null = null;
@@ -891,6 +899,100 @@ export async function registerRoutes(
 
   app.get("/api/optimizer/adopted", async (req, res) => {
     res.json(adoptedParams);
+  });
+
+  // ==================== OPTIMIZER PRO ROUTES ====================
+  
+  app.post("/api/optimizer_pro/start", async (req, res) => {
+    try {
+      const parsed = optimizerProJobRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.message });
+      }
+      
+      const jobId = createProJob(parsed.data);
+      setImmediate(() => startProOptimization(jobId));
+      
+      res.json({ jobId });
+    } catch (error: any) {
+      console.error("Error starting optimizer pro:", error);
+      res.status(500).json({ error: error.message || "Failed to start optimization" });
+    }
+  });
+
+  app.get("/api/optimizer_pro/status/:jobId", async (req, res) => {
+    try {
+      const { jobId } = req.params;
+      const job = getProJob(jobId);
+      
+      if (!job) {
+        return res.status(404).json({ error: "Job not found" });
+      }
+      
+      res.json(job);
+    } catch (error: any) {
+      console.error("Error getting optimizer pro status:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/optimizer_pro/stream/:jobId", async (req, res) => {
+    const { jobId } = req.params;
+    const job = getProJob(jobId);
+    
+    if (!job) {
+      return res.status(404).json({ error: "Job not found" });
+    }
+    
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+    
+    const sendSSE = (data: any) => {
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+    
+    sendSSE({ type: "connected", jobId });
+    
+    const unsubscribe = subscribeToProJob(jobId, sendSSE);
+    
+    req.on("close", () => {
+      unsubscribe();
+    });
+  });
+
+  app.post("/api/optimizer_pro/deploy/:jobId", async (req, res) => {
+    try {
+      const { jobId } = req.params;
+      const result = await deployProStrategy(jobId);
+      
+      if (!result.success) {
+        return res.status(400).json({ error: result.message });
+      }
+      
+      res.json({ success: true, message: result.message });
+    } catch (error: any) {
+      console.error("Error deploying pro strategy:", error);
+      res.status(500).json({ error: error.message || "Failed to deploy" });
+    }
+  });
+
+  app.get("/api/optimizer_pro/deployed", async (req, res) => {
+    try {
+      const fs = await import("fs").then(m => m.promises);
+      const path = "/data/deployed_strategy.json";
+      
+      try {
+        const data = await fs.readFile(path, "utf-8");
+        res.json(JSON.parse(data));
+      } catch {
+        res.json(null);
+      }
+    } catch (error: any) {
+      console.error("Error getting deployed strategy:", error);
+      res.status(500).json({ error: error.message });
+    }
   });
 
   app.get("/api/autodeploy/state", async (req, res) => {

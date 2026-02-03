@@ -18,7 +18,7 @@ Preferred communication style: Simple, everyday language.
 -   **Charts**: TradingView lightweight-charts (CDN) for candlestick visualization
 -   **Typography**: Inter (sans-serif) and JetBrains Mono (monospace)
 
-The frontend features pages for Watchlist, multiple Paper Trading accounts (InTeL, Paper Ready, Paper Bi, Short Lab), Daily P&L Dashboard, Strategy Optimizer, Auto Deploy Dashboard, and Price Audit. Common UI components like `PageContainer`, `PageHeader`, and `StatCard` ensure consistency.
+The frontend features pages for Watchlist, multiple Paper Trading accounts (InTeL, Paper Ready, Paper Bi, Short Lab), Daily P&L Dashboard, Strategy Optimizer, Strategy Optimizer Pro, Auto Deploy Dashboard, and Price Audit. Common UI components like `PageContainer`, `PageHeader`, and `StatCard` ensure consistency.
 
 ### Backend
 -   **Runtime**: Node.js with Express 5
@@ -84,6 +84,39 @@ Provides walk-forward parameter optimization for LONG and SHORT strategies with 
 - Signal counting uses sampling (every ~48 bars) to avoid O(n²) complexity
 - Paginated kline fetching (1500 bars/page) with rate limiting for multi-day historical data
 - Stats panel shows cache performance metrics during optimization
+
+### Strategy Optimizer Pro
+A two-stage optimization system with anti-overfitting validation and comprehensive cost modeling. Located at `/optimizer_pro`.
+
+**Two-Stage Optimization:**
+- Stage 1: Quick screening of 30 candidates using simplified scoring
+- Stage 2: Full backtest of 60 refined candidates from top 8 Stage 1 results
+
+**Anti-Overfitting Mechanisms:**
+- **Holdout Validation**: 20% data split for out-of-sample testing
+- **Robustness Testing**: ±10% parameter perturbation to verify stability
+- **Validation Thresholds**: Min trades, max drawdown, min win rate, min score, max fees ratio
+
+**Cost Model:**
+- **Fees**: Configurable fee rate (default 0.04%)
+- **Dynamic Slippage**: `slippage = base_bps + k * (ATR / price)` for realistic execution costs
+- **Funding Rates**: Historical or approximate mode for 8-hour funding intervals
+
+**Price Modes:**
+- **Next Open**: Uses next candle's open price for entry/exit (default, avoids look-ahead bias)
+- **Mark Price**: Approximated as (high + low + close) / 3 for backtesting
+
+**Validation & Deployment:**
+- **Recommendation Logic**: DEPLOY (all thresholds passed), REVIEW (partial pass), REJECT
+- **Auto-Deploy Gate**: Strategies must pass all validation thresholds before deployment to paper trading only
+- **Deployed strategies saved to `/data/deployed_strategy.json`**
+
+**API Endpoints:**
+- `POST /api/optimizer_pro/start` - Start optimization job
+- `GET /api/optimizer_pro/status/:jobId` - Get job status
+- `GET /api/optimizer_pro/stream/:jobId` - SSE stream for progress/results
+- `POST /api/optimizer_pro/deploy/:jobId` - Deploy validated strategy
+- `GET /api/optimizer_pro/deployed` - Get currently deployed strategy
 
 ### Auto Deploy Dashboard
 Automates strategy deployment for InTeL paper trading based on optimizer results. It evaluates optimizer winners every 60 seconds (when enabled) and deploys strategies that meet predefined eligibility thresholds (min win rate, min trades, max drawdown, max fees ratio, min score). Includes version tracking and deployment history.

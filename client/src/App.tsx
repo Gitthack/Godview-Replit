@@ -11,6 +11,7 @@ import PaperBi from "@/pages/paper-bi";
 import ShortLab from "@/pages/short-lab";
 import Daily from "@/pages/daily";
 import Optimizer from "@/pages/optimizer";
+import OptimizerPro from "@/pages/optimizer-pro";
 import AutoDeploy from "@/pages/autodeploy";
 import Audit from "@/pages/audit";
 import NotFound from "@/pages/not-found";
@@ -25,6 +26,7 @@ function Router() {
       <Route path="/short-lab" component={ShortLab} />
       <Route path="/daily" component={Daily} />
       <Route path="/optimizer" component={Optimizer} />
+      <Route path="/optimizer_pro" component={OptimizerPro} />
       <Route path="/autodeploy" component={AutoDeploy} />
       <Route path="/audit" component={Audit} />
       <Route component={NotFound} />

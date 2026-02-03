@@ -556,6 +556,228 @@ export async function get24hrTickers(): Promise<Ticker24h[]> {
   return getTopMovers(100);
 }
 
+// ==================== OPTIMIZER PRO API FUNCTIONS ====================
+
+export interface FundingRate {
+  symbol: string;
+  fundingRate: number;
+  fundingTime: number;
+}
+
+export interface MarkPriceData {
+  symbol: string;
+  markPrice: number;
+  indexPrice: number;
+  time: number;
+}
+
+// Fetch historical funding rates for a symbol
+export async function fetchFundingHistory(
+  symbol: string,
+  startTime: number,
+  endTime: number
+): Promise<FundingRate[]> {
+  const url = `${config.binance.baseUrl}/fapi/v1/fundingRate?symbol=${symbol}&startTime=${startTime}&endTime=${endTime}&limit=1000`;
+  
+  try {
+    const data = await fetchWithTokenBucket<Array<{
+      symbol: string;
+      fundingRate: string;
+      fundingTime: number;
+    }>>(url);
+    
+    return data.map(item => ({
+      symbol: item.symbol,
+      fundingRate: parseFloat(item.fundingRate),
+      fundingTime: item.fundingTime,
+    }));
+  } catch (err) {
+    console.warn(`[PRO] Failed to fetch funding history for ${symbol}:`, err);
+    return [];
+  }
+}
+
+// Fetch current funding rate for approximation mode
+export async function fetchCurrentFundingRate(symbol: string): Promise<number> {
+  try {
+    // Get the funding rate from premium index endpoint
+    const url = `${config.binance.baseUrl}/fapi/v1/premiumIndex?symbol=${symbol}`;
+    const data = await fetchWithTokenBucket<{
+      symbol: string;
+      lastFundingRate: string;
+      nextFundingTime: number;
+    }>(url);
+    
+    return parseFloat(data.lastFundingRate);
+  } catch (err) {
+    console.warn(`[PRO] Failed to fetch current funding rate for ${symbol}:`, err);
+    return 0.0001; // Default funding rate (0.01%)
+  }
+}
+
+// Calculate funding cost for a position
+export function calculateFundingCost(
+  notional: number,
+  fundingRates: FundingRate[],
+  entryTime: number,
+  exitTime: number,
+  side: "LONG" | "SHORT"
+): { cost: number; eventsCount: number } {
+  let totalCost = 0;
+  let eventsCount = 0;
+  
+  for (const fr of fundingRates) {
+    if (fr.fundingTime >= entryTime && fr.fundingTime <= exitTime) {
+      // Long pays positive funding, Short pays negative funding
+      const payment = side === "LONG" 
+        ? notional * fr.fundingRate  // Long pays when positive
+        : notional * -fr.fundingRate; // Short pays when negative
+      totalCost += payment;
+      eventsCount++;
+    }
+  }
+  
+  return { cost: totalCost, eventsCount };
+}
+
+// Approximate funding cost using current rate prorated by holding time
+export function approximateFundingCost(
+  notional: number,
+  currentFundingRate: number,
+  holdingTimeMs: number,
+  side: "LONG" | "SHORT"
+): { cost: number; eventsCount: number } {
+  const fundingInterval = 8 * 60 * 60 * 1000; // 8 hours
+  const fundingEvents = Math.floor(holdingTimeMs / fundingInterval);
+  
+  const payment = side === "LONG"
+    ? notional * currentFundingRate * fundingEvents
+    : notional * -currentFundingRate * fundingEvents;
+  
+  return { cost: payment, eventsCount: fundingEvents };
+}
+
+// Fetch klines for a specific time segment (for walk-forward optimization)
+export async function fetchKlinesSegmented(
+  symbol: string,
+  interval: string,
+  startTime: number,
+  endTime: number,
+  useLiveApi: boolean = true
+): Promise<{ klines: RawKline[]; stats: KlineFetchStats }> {
+  const startFetch = Date.now();
+  const days = Math.ceil((endTime - startTime) / (24 * 60 * 60 * 1000));
+  const cacheKey = `${symbol}_${interval}_${startTime}_${endTime}`;
+  
+  // 1. Check memory cache
+  const memCached = optimizerKlineCache.get(cacheKey);
+  if (memCached) {
+    return {
+      klines: memCached,
+      stats: { cacheHit: true, diskHit: false, fetchTimeMs: Date.now() - startFetch },
+    };
+  }
+  
+  // 2. Check disk cache (with segment-based key)
+  const diskCached = await readKlinesFromDisk<RawKline>(
+    `${symbol}_${startTime}_${endTime}`, 
+    interval, 
+    days, 
+    6 // 6 hour TTL
+  );
+  
+  if (diskCached && diskCached.length > 0) {
+    optimizerKlineCache.set(cacheKey, diskCached);
+    return {
+      klines: diskCached,
+      stats: { cacheHit: false, diskHit: true, fetchTimeMs: Date.now() - startFetch },
+    };
+  }
+  
+  // 3. Fetch from API
+  const baseUrl = useLiveApi ? config.binance.baseUrl : OPTIMIZER_BINANCE_URL;
+  const allKlines: RawKline[] = [];
+  let currentStart = startTime;
+  
+  try {
+    while (currentStart < endTime) {
+      const url = `${baseUrl}/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=1500&startTime=${currentStart}&endTime=${endTime}`;
+      const raw = await fetchWithTokenBucket<Array<(string | number)[]>>(url);
+      
+      if (!raw || raw.length === 0) break;
+      
+      for (const k of raw) {
+        const kline: RawKline = {
+          openTime: k[0] as number,
+          open: parseFloat(k[1] as string),
+          high: parseFloat(k[2] as string),
+          low: parseFloat(k[3] as string),
+          close: parseFloat(k[4] as string),
+          volume: parseFloat(k[5] as string),
+          closeTime: k[6] as number,
+        };
+        allKlines.push(kline);
+      }
+      
+      currentStart = (raw[raw.length - 1][6] as number) + 1;
+    }
+    
+    // Deduplicate and sort
+    const uniqueKlines = Array.from(
+      new Map(allKlines.map(k => [k.openTime, k])).values()
+    ).sort((a, b) => a.openTime - b.openTime);
+    
+    // Cache to memory and disk
+    if (uniqueKlines.length > 0) {
+      optimizerKlineCache.set(cacheKey, uniqueKlines);
+      await writeKlinesToDisk(`${symbol}_${startTime}_${endTime}`, interval, days, uniqueKlines);
+    }
+    
+    return {
+      klines: uniqueKlines,
+      stats: { cacheHit: false, diskHit: false, fetchTimeMs: Date.now() - startFetch },
+    };
+  } catch (err) {
+    console.warn(`[PRO] Failed to fetch segmented klines for ${symbol}:`, err);
+    return {
+      klines: [],
+      stats: { cacheHit: false, diskHit: false, fetchTimeMs: Date.now() - startFetch },
+    };
+  }
+}
+
+// Calculate dynamic slippage based on ATR
+export function calculateDynamicSlippage(
+  klines: RawKline[],
+  price: number,
+  baseSlippageBps: number,
+  slippageK: number
+): number {
+  if (klines.length < 14) {
+    return baseSlippageBps / 10000; // Return base slippage as decimal
+  }
+  
+  // Calculate ATR (14-period average true range)
+  let atrSum = 0;
+  for (let i = klines.length - 14; i < klines.length; i++) {
+    const k = klines[i];
+    const prevK = klines[i - 1] || k;
+    const tr = Math.max(
+      k.high - k.low,
+      Math.abs(k.high - prevK.close),
+      Math.abs(k.low - prevK.close)
+    );
+    atrSum += tr;
+  }
+  const atr = atrSum / 14;
+  
+  // Dynamic slippage = base + k * (ATR / price)
+  const atrPct = atr / price;
+  const dynamicSlippage = (baseSlippageBps / 10000) + (slippageK * atrPct);
+  
+  return dynamicSlippage;
+}
+
 // Export data source health info
 export function getDataSourceHealth(): {
   useFallbackData: boolean;
