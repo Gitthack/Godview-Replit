@@ -19,7 +19,16 @@ import {
   AccountConfig,
   ProBacktestMetrics,
   CostModel,
+  HardGuardStats,
 } from "@shared/schema";
+import {
+  hardValidate,
+  aggregateHardGuardStats,
+  type BacktestStats,
+  type TradeRecord,
+  type CandleData,
+  type ValidationConfig,
+} from "../sanity-hard";
 import {
   pausePolling,
   resumePolling,
@@ -450,12 +459,65 @@ export async function startProOptimization(jobId: string): Promise<void> {
       stage2Results[i].rank = i + 1;
     }
 
-    job.results = stage2Results.slice(0, 10);
+    // Hard Guard validation - filter ok vs flagged results
+    const hardGuardConfig: ValidationConfig = {
+      feeRate: request.costModel.feeRate,
+      interval: request.interval,
+      minBarsRequired: 60,
+      lookbackPeriod: 20,
+    };
+
+    const okResults: OptimizerProResult[] = [];
+    const flaggedResults: OptimizerProResult[] = [];
+    const hardGuardResults: { ok: boolean; reasons: string[]; ruleViolations: string[] }[] = [];
+
+    const initialEquity = request.accountConfig?.initialEquityUSDT || 1000;
+    for (const result of stage2Results) {
+      const stats: BacktestStats = {
+        totalTrades: result.metrics.trades,
+        winRate: result.metrics.winRate,
+        returnPct: result.metrics.returnPct,
+        maxDrawdownPct: result.metrics.maxDDPct,
+        totalFees: result.costBreakdown.totalFeeCost,
+        totalNotional: result.costBreakdown.totalFeeCost / request.costModel.feeRate,
+        initialEquity: initialEquity,
+        finalEquity: initialEquity * (1 + result.metrics.returnPct / 100),
+        durationDays: request.days,
+        profitFactor: result.metrics.profitFactor,
+      };
+
+      const candles: CandleData[] = allKlines.slice(0, 200).map((k: any) => ({
+        openTime: k[0],
+        closeTime: k[6],
+        open: parseFloat(k[1]),
+        high: parseFloat(k[2]),
+        low: parseFloat(k[3]),
+        close: parseFloat(k[4]),
+        volume: parseFloat(k[5]),
+      }));
+
+      const hardGuardResult = hardValidate(stats, [], candles, hardGuardConfig);
+      hardGuardResults.push(hardGuardResult);
+
+      result.hardGuard = hardGuardResult;
+
+      if (hardGuardResult.ok) {
+        okResults.push(result);
+      } else {
+        flaggedResults.push(result);
+      }
+    }
+
+    const hardGuardStats = aggregateHardGuardStats(hardGuardResults);
+
+    job.results = okResults.slice(0, 10);
+    job.flaggedResults = flaggedResults.slice(0, 20);
+    job.hardGuardStats = hardGuardStats;
     job.status = "completed";
     job.completedAt = Date.now();
 
     const topResult = job.results[0];
-    if (topResult && topResult.validationReport.passed) {
+    if (topResult && topResult.validationReport.passed && topResult.hardGuard?.ok) {
       job.strategyPackage = {
         id: uuidv4(),
         side: request.side,
@@ -474,9 +536,12 @@ export async function startProOptimization(jobId: string): Promise<void> {
 
     resumePolling();
 
+    const hardGuardMsg = hardGuardStats.flaggedCount > 0 
+      ? ` (${hardGuardStats.flaggedCount} flagged by Hard Guard)`
+      : "";
     sendProProgress(jobId, {
       stage: "done" as OptimizerStage,
-      log: `Done! ${job.results.length} strategies found. Top score: ${topResult?.metrics.score.toFixed(2) || 0}`,
+      log: `Done! ${job.results.length} strategies passed${hardGuardMsg}. Top score: ${topResult?.metrics.score.toFixed(2) || 0}`,
       progress: 100,
       partialResults: job.results,
     });

@@ -1115,6 +1115,12 @@ export interface ValidationThresholds {
   maxOverfitRatio: number;   // train vs test performance ratio
 }
 
+export interface HardGuardResult {
+  ok: boolean;
+  reasons: string[];
+  ruleViolations: string[];
+}
+
 export interface OptimizerProResult {
   rank: number;
   params: LongParams | ShortParams;
@@ -1123,6 +1129,7 @@ export interface OptimizerProResult {
   validationReport: ValidationReport;
   costBreakdown: ProCostBreakdown;
   diagnostics?: string;
+  hardGuard?: HardGuardResult;
 }
 
 export interface OptimizerProProgress {
@@ -1132,6 +1139,12 @@ export interface OptimizerProProgress {
   log: string;
   stats?: OptimizerProStats;
   partialResults?: OptimizerProResult[];
+}
+
+export interface HardGuardStats {
+  okCount: number;
+  flaggedCount: number;
+  reasonTopN: Record<string, number>;
 }
 
 export interface OptimizerProJobState {
@@ -1144,6 +1157,8 @@ export interface OptimizerProJobState {
   logs: string[];
   symbols: string[];
   results: OptimizerProResult[];
+  flaggedResults?: OptimizerProResult[];
+  hardGuardStats?: HardGuardStats;
   strategyPackage?: StrategyPackage;
   startedAt: number;
   completedAt?: number;

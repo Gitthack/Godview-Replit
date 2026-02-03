@@ -1,0 +1,81 @@
+你正在维护一个已上线的 Replit 项目：Binance Signal Watcher（UI 名：InTeL），包含 /optimizer、/optimizer_pro、/paper、/audit 等页面与对应 API。现在要做一次“Hard Guard”级别的修复：宁可少显示，也不要错显示。只要检测到任何疑似错价/未来函数/口径不一致/撮合不保守，直接从 Top Results 移除，只放进 Flagged（默认折叠），并写清原因。要求：不改变现有 LONG 策略逻辑、不破坏其他页面行为，只做价格源统一、回测撮合保守化、统计口径修复、极严格异常过滤、以及 UI 隐藏异常。
+
+重要背景：用户发现 trade history 的 profit 异常高，怀疑永续价格没跟 Binance fapi live api 或混用了现货/lastPrice/错误成交逻辑。我们要直接修掉。
+
+一、价格源统一（必须全部走 Binance USDT-M 永续 fapi）
+1) symbol 宇宙只来自 /fapi/v1/exchangeInfo，并且满足：
+- contractType=PERPETUAL
+- quoteAsset=USDT
+- status=TRADING
+不满足直接剔除，既不进入榜单也不参与回测。
+2) 24h 榜单只能用 /fapi/v1/ticker/24hr，并且只对合格 symbol 排序取 TopK。
+3) 回测/optimizer 的 K 线只能用 /fapi/v1/klines（interval=30m）。禁止用 spot 或混用 lastPrice。
+4) live paper trading 的浮盈/开平仓基准价必须用 markPrice：
+- /fapi/v1/premiumIndex?symbol=XXX（取 markPrice）
+markPrice 缺失/为 0/NaN 时：禁止撮合与计算，直接暂停并在 Diagnostics 报警。
+5) Diagnostics 必须明确显示口径：
+- Data Source: fapi
+- Backtest Price Mode: NEXT_OPEN (klines)
+- Live Price Mode: MARK_PRICE (premiumIndex)
+- Funding: OFF/ON（默认 OFF，除非你已正确实现）
+
+二、撮合规则改为“更保守”（防未来函数）
+1) 入场：信号出现那根 bar 不允许成交，只能在下一根 30m bar 的 open 成交（NEXT_OPEN）。
+2) 出场：止盈止损用 bar 的 high/low 判断触发。
+- 同一根 bar 同时触发 TP 与 SL，必须按“对策略最不利”的顺序执行（先触发亏损方向）。
+3) 禁止用同一根 bar 的 close 来决定并成交。
+4) 每笔成交必须可审计：symbol、side、entryTime、entryPrice、exitTime、exitPrice、qty、notional、fee、(funding)、exitReason（TP/SL/Trail/Stall/Time）。
+
+三、统计口径强制正确（修复 WR/Return/DD）
+1) equity 曲线逐 bar 更新，包含 realized、unrealized（回测按 bar close；live 按 markPrice）、fees（开平都扣）、funding（若启用按 8h 结算点扣；没做对就保持 OFF）。
+2) MaxDD 必须是 peak-to-trough（从 equity 峰值到谷值），不得只算已实现亏损。
+3) WR%：每笔 trade 的净收益（含 fee/funding）>0 才算 win。
+4) Return%：finalEquity / initialEquity - 1（含所有成本）。
+5) Top Results 表格补充可选字段（至少写在详情/Diagnostics）：ProfitFactor、AvgWin、AvgLoss、TotalFees、FeesPct、SlippageAssumption。
+
+四、极严格异常过滤（Hard Guard：触发就剔除，不进榜单）
+新增模块：lib/sanity_hard.ts（或同等路径）
+导出：hardValidate({stats, trades, candles, cfg}) -> { ok:boolean, reasons:string[] }
+
+任何一条触发 => ok=false：
+H1 成交价越界：任何 entry/exit 价格不在对应 K 线 [low, high] 内。
+H2 时间穿越：exitTime <= entryTime；或检测到 signal bar 同 bar 成交（未来函数嫌疑）。
+H3 数据不足：有效 K 线数量 < 指标所需最小长度（至少 >= max(60, lookback*3)），不足剔除。
+H4 成本缺失：Trades>0 但 totalFees==0；或 totalFees < 理论最小手续费*0.8（用 notional*feeRate 估）。
+H5 回撤异常：Trades>=30 且 MaxDD% < 1.0（不可信，剔除）。
+H6 胜率异常：Trades>=30 且 WR% < 15（剔除）。
+H7 收益/回撤比异常：Trades>=30 且 Return%/MaxDD% > 30（剔除）。
+H8 频率异常：Trades/天 > 120（30m 驱动不合理，剔除）。
+H9 撮合不保守：检测到使用 close 成交或同 bar 成交，剔除。
+H10 live 下 markPrice 不可用仍撮合/算 PnL，剔除并停止。
+
+五、UI 行为（更硬：默认只给“能信的”）
+1) Top Results 只显示 ok=true 的候选（通过 Hard Guard）。
+2) Flagged 默认折叠，只显示数量；打开后显示每条 reasons（短句）+ “View sample trades(20)”按钮。
+3) Diagnostics 增加醒目提示：
+“Hard Guard ON: suspicious candidates are hidden by default.”
+4) 若检测到价格源混用或 markPrice 异常，UI 顶部显示红色横幅，并停止展示该轮结果。
+
+六、性能与稳定性（optimizer 慢的问题也顺手改善）
+1) klines 抓取用队列 + 令牌桶限速（沿用 config.klineFetchRateLimitPerSecond），429 走指数退避。
+2) klines 缓存：symbol+interval+range 命中缓存 5 分钟；exchangeInfo 缓存 30 分钟。
+3) 任何 symbol 数据不足立即跳过并计入 missing，不要死循环重试。
+4) optimizer 进度走 SSE/WebSocket，前端不要频繁轮询大 JSON。
+
+七、额外修复：你之前报错 “maxDrawdownPct too_small minimum 5”
+1) 这是校验规则要求 maxDrawdownPct >= 5。请把 /optimizer_pro 的表单校验与后端 schema 对齐：
+- UI 输入框最小值设为 5
+- 若用户填了 <5，直接提示“最小 5%”，不要弹 400 原始 JSON。
+2) 并把所有 thresholds 的默认值与后端一致，避免再次启动失败。
+
+八、实现要求（交付形式）
+1) 输出你改动/新增的文件路径清单。
+2) 给出关键代码片段：hardValidate 的实现、optimizer 产出前过滤、UI Flagged 组件、价格源统一函数。
+3) 给出一个 /api/audit 扩展字段：返回 Data Source、Price Mode、Funding、Fees、以及 Hard Guard 的统计（okCount/flaggedCount/reasonTopN）。
+4) 不要改 LONG 策略逻辑，只加防错、口径、过滤、UI 隐藏。
+
+验收标准：
+- Top Results 不再出现 WR 极低但 Return 极高的组合；若出现必须被剔除进 Flagged。
+- 随机抽样 20 笔交易，entry/exit 价必须落在对应 candle 的 OHLC 范围内。
+- Diagnostics 清楚标注 fapi + NEXT_OPEN + MARK_PRICE + Funding(OFF/ON) + Fees(ON)。
+- 其他页面照旧可用。
