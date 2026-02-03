@@ -111,6 +111,26 @@ A two-stage optimization system with anti-overfitting validation and comprehensi
 - **Auto-Deploy Gate**: Strategies must pass all validation thresholds before deployment to paper trading only
 - **Deployed strategies saved to `/data/deployed_strategy.json`**
 
+**Hard Guard Validation System:**
+A post-optimization filter that separates suspicious results from legitimate ones. Implemented in `server/sanity-hard.ts`.
+
+*Validation Rules (H1-H10):*
+- **H1 (Price Range)**: Candle prices must be positive with high ≥ low
+- **H2 (Time Travel)**: Entry and exit times must be chronologically valid
+- **H3 (Data Sufficiency)**: Minimum 60 bars required for valid backtest
+- **H4 (Fee Sanity)**: Fees must be positive when trades exist
+- **H5 (Win Rate)**: Win rate must be between 5% and 95%
+- **H6 (Return vs DD)**: Return should not exceed 5x the max drawdown
+- **H7 (Profit Factor)**: Profit factor capped at 10 to detect outliers
+- **H8 (Daily Return)**: Max daily return capped at 20% to detect anomalies
+- **H9 (Conservative Matching)**: Slippage must not exceed 50 bps
+- **H10 (Live Price)**: Requires valid live mark price from Binance
+
+*UI Integration:*
+- Hard Guard Stats summary shows passed/flagged counts
+- Flagged Results section (collapsed by default) displays suspicious strategies
+- Result detail drawer shows Hard Guard status with rule violations
+
 **API Endpoints:**
 - `POST /api/optimizer_pro/start` - Start optimization job
 - `GET /api/optimizer_pro/status/:jobId` - Get job status
