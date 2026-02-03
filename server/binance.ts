@@ -64,7 +64,8 @@ const markPriceCache = new TTLCache<Map<string, string>>(config.cacheTTLMarkPric
 const orderBookCache = new TTLCache<OrderBook>(5000); // 5 second cache for order book
 
 const klineQueue = new RateLimitQueue(config.klineFetchRateLimitPerSecond);
-const optimizerKlineQueue = new RateLimitQueue(15); // Faster queue for optimizer (testnet is more permissive)
+// Optimizer uses testnet which is very permissive - use 50 req/sec
+const optimizerKlineQueue = new RateLimitQueue(50);
 
 // CRITICAL: Store last known REAL prices to use when API fails
 // This prevents using mock data ($10 default) which corrupts P&L
@@ -563,10 +564,24 @@ export interface KlineFetchResult {
 // Testnet URL for optimizer - bypasses geo-restrictions for historical data
 const OPTIMIZER_BINANCE_URL = "https://testnet.binancefuture.com";
 
+// Cache optimizer klines for 10 minutes to avoid re-fetching
+const optimizerKlineCache = new TTLCache<RawKline[]>(10 * 60 * 1000);
+
 export async function fetchKlinesPagedForOptimizer(
   symbol: string,
   days: number
 ): Promise<KlineFetchResult> {
+  const cacheKey = `${symbol}_${days}d`;
+  const cached = optimizerKlineCache.get(cacheKey);
+  if (cached) {
+    return {
+      klines: cached,
+      barsCount: cached.length,
+      firstTime: cached[0]?.openTime,
+      lastTime: cached[cached.length - 1]?.openTime,
+    };
+  }
+
   const now = Date.now();
   const startTime = now - days * 24 * 60 * 60 * 1000;
   const barsNeeded = Math.ceil((days * 24 * 60) / 30); // bars per day at 30m
@@ -627,11 +642,14 @@ export async function fetchKlinesPagedForOptimizer(
       };
     }
 
-    // Store for fallback
+    // Store for fallback and cache
     lastKnownRealKlines.set(symbol, uniqueKlines);
     if (uniqueKlines.length > 0) {
       lastKnownRealPrices.set(symbol, uniqueKlines[uniqueKlines.length - 1].close);
     }
+    
+    // Cache for 10 minutes to speed up repeated optimizer runs
+    optimizerKlineCache.set(cacheKey, uniqueKlines);
 
     return {
       klines: uniqueKlines,
