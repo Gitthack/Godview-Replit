@@ -65,6 +65,11 @@ const orderBookCache = new TTLCache<OrderBook>(5000); // 5 second cache for orde
 
 const klineQueue = new RateLimitQueue(config.klineFetchRateLimitPerSecond);
 
+// CRITICAL: Store last known REAL prices to use when API fails
+// This prevents using mock data ($10 default) which corrupts P&L
+const lastKnownRealPrices = new Map<string, number>();
+const lastKnownRealKlines = new Map<string, RawKline[]>();
+
 let useFallbackData = false;
 let fallbackAttempted = false;
 
@@ -132,7 +137,9 @@ function generateMockTickers(): Ticker24h[] {
   };
 
   return symbols.map((symbol) => {
-    const basePrice = basePrices[symbol] || 1;
+    // CRITICAL FIX: Use last known real price instead of default
+    const lastRealPrice = lastKnownRealPrices.get(symbol);
+    const basePrice = lastRealPrice || basePrices[symbol] || 1;
     const randomChange = (Math.random() - 0.3) * 20;
     const price = basePrice * (1 + randomChange / 100);
     
@@ -147,12 +154,28 @@ function generateMockTickers(): Ticker24h[] {
 }
 
 function generateMockKlines(symbol: string, count = 500): RawKline[] {
+  // CRITICAL FIX: Check for last known real klines first
+  const lastRealKlines = lastKnownRealKlines.get(symbol);
+  if (lastRealKlines && lastRealKlines.length > 0) {
+    console.warn(`[BINANCE] Using last known real klines for ${symbol} (${lastRealKlines.length} bars) - API unavailable`);
+    return lastRealKlines;
+  }
+  
+  // CRITICAL FIX: Use last known real price instead of default $10
+  const lastRealPrice = lastKnownRealPrices.get(symbol);
+  
   const basePrices: Record<string, number> = {
     BTCUSDT: 67000, ETHUSDT: 3500, BNBUSDT: 580, SOLUSDT: 145, XRPUSDT: 0.52,
     DOGEUSDT: 0.12, ADAUSDT: 0.45, AVAXUSDT: 35, DOTUSDT: 7, MATICUSDT: 0.85,
+    WLFIUSDT: 0.13, USUALUSDT: 0.5, HEIUSDT: 0.11, WALUSDT: 0.1,
   };
   
-  const basePrice = basePrices[symbol] || 10;
+  // Priority: last known real price > known base price > log warning and use 0
+  let basePrice = lastRealPrice || basePrices[symbol];
+  if (!basePrice) {
+    console.error(`[BINANCE] CRITICAL: No known price for ${symbol} - using 0 to prevent corrupt P&L`);
+    basePrice = 0; // This will cause position updates to be skipped
+  }
   const volatility = basePrice * 0.002;
   const klines: RawKline[] = [];
   
@@ -238,10 +261,20 @@ export async function getTopMovers(limit = config.topLimit): Promise<Ticker24h[]
       const tickers = await fetchWithRetry<Ticker24h[]>(url);
       const perpetuals = await getPerpetualSymbols();
       
-      return tickers
+      const filtered = tickers
         .filter((t) => t.symbol.endsWith("USDT") && perpetuals.has(t.symbol))
         .sort((a, b) => parseFloat(b.priceChangePercent) - parseFloat(a.priceChangePercent))
         .slice(0, limit);
+      
+      // CRITICAL: Store last known REAL prices for fallback
+      for (const t of filtered) {
+        const price = parseFloat(t.lastPrice);
+        if (price > 0) {
+          lastKnownRealPrices.set(t.symbol, price);
+        }
+      }
+      
+      return filtered;
     });
     
     return data;
@@ -283,6 +316,12 @@ export async function getKlines(symbol: string, interval = config.interval, klin
         volume: parseFloat(k[5] as string),
         closeTime: k[6] as number,
       }));
+      
+      // CRITICAL: Store last known REAL klines and prices for fallback
+      lastKnownRealKlines.set(symbol, klines);
+      if (klines.length > 0) {
+        lastKnownRealPrices.set(symbol, klines[klines.length - 1].close);
+      }
       
       klineCache.set(cacheKey, klines);
       return klines;

@@ -512,6 +512,13 @@ class PaperTradingEngine {
   private async processExitPlan(symbol: string, currentPrice: number, candleTime: number): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position || position.qtyRemaining <= 0) return;
+    
+    // CRITICAL: Price sanity check - reject prices that are too far from entry
+    const priceDiffPct = Math.abs((currentPrice - position.entryPrice) / position.entryPrice) * 100;
+    if (priceDiffPct > 500) { // More than 5x difference - definitely corrupt data
+      console.error(`[PAPER] REJECTED corrupt exit price for ${symbol}: price=${currentPrice.toFixed(6)}, entry=${position.entryPrice.toFixed(6)}, diff=${priceDiffPct.toFixed(1)}%`);
+      return;
+    }
 
     const klines = this.klineCache.get(symbol);
     const minKlines = Math.min(30, this.settings.exitPlan.lookbackPeak / 3);
@@ -837,6 +844,14 @@ class PaperTradingEngine {
 
       const markPrice = parseFloat(markPriceStr);
       
+      // CRITICAL: Price sanity check - reject prices that are too far from entry
+      // This prevents corrupt P&L from mock data (e.g., $10 default when real price is $0.13)
+      const priceDiffPct = Math.abs((markPrice - position.entryPrice) / position.entryPrice) * 100;
+      if (priceDiffPct > 500) { // More than 5x difference - definitely corrupt data
+        console.error(`[PAPER] REJECTED corrupt price for ${symbol}: mark=${markPrice.toFixed(6)}, entry=${position.entryPrice.toFixed(6)}, diff=${priceDiffPct.toFixed(1)}%`);
+        continue;
+      }
+      
       const lastKlineUpdate = position.exitPlan.lastKlineUpdateMs;
       const timeSinceKlineUpdate = now - lastKlineUpdate;
       if (timeSinceKlineUpdate < 8000) {
@@ -861,6 +876,13 @@ class PaperTradingEngine {
     if (!lastKline) return;
 
     const currentPrice = lastKline.close;
+    
+    // CRITICAL: Price sanity check - reject prices that are too far from entry
+    const priceDiffPct = Math.abs((currentPrice - position.entryPrice) / position.entryPrice) * 100;
+    if (priceDiffPct > 500) { // More than 5x difference - definitely corrupt data
+      console.error(`[PAPER] REJECTED corrupt kline price for ${symbol}: close=${currentPrice.toFixed(6)}, entry=${position.entryPrice.toFixed(6)}, diff=${priceDiffPct.toFixed(1)}%`);
+      return;
+    }
     
     position.markPrice = currentPrice;
     position.unrealizedPnl = (currentPrice - position.entryPrice) * position.qtyRemaining;
