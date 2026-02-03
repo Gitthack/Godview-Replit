@@ -912,7 +912,7 @@ export interface OptimizerDiagnostics {
   totalBars: number;
   totalSignals: number;
   totalTrades: number;
-  dataSource: "LIVE" | "FALLBACK";
+  dataSource: "LIVE" | "FALLBACK" | "TESTNET";
   baseUrl: string;
   reasonSummary: Record<string, number>;
 }

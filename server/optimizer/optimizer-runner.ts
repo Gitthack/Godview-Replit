@@ -20,7 +20,7 @@ import {
   scoreMetrics
 } from "./backtest-engine";
 import type { RawKline } from "../binance";
-import { fetchKlinesPagedForOptimizer, get24hrTickers, getDataSourceHealth } from "../binance";
+import { fetchKlinesPagedForOptimizer, get24hrTickers } from "../binance";
 import { calculateSignal } from "../indicators";
 
 const activeJobs = new Map<string, OptimizerJobState>();
@@ -117,7 +117,6 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     });
 
     // Fetch klines with diagnostics
-    const healthInfo = getDataSourceHealth();
     const symbolDiagnostics: SymbolDiagnostics[] = [];
     const symbolKlines = new Map<string, RawKline[]>();
     const reasonCounts: Record<string, number> = {};
@@ -172,6 +171,7 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     }
     
     // Build diagnostics summary
+    // Optimizer always uses testnet for historical data (bypasses geo-block)
     const diagnostics: OptimizerDiagnostics = {
       symbolStats: symbolDiagnostics,
       totalSymbols: symbols.length,
@@ -180,8 +180,8 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
       totalBars: symbolDiagnostics.reduce((sum, d) => sum + d.barsCount, 0),
       totalSignals: symbolDiagnostics.reduce((sum, d) => sum + d.signalCount, 0),
       totalTrades: 0, // Will be updated after backtest
-      dataSource: healthInfo.useFallbackData ? "FALLBACK" : "LIVE",
-      baseUrl: healthInfo.baseUrl,
+      dataSource: "TESTNET",  // Optimizer uses testnet.binancefuture.com
+      baseUrl: "https://testnet.binancefuture.com",
       reasonSummary: reasonCounts,
     };
     

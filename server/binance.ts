@@ -559,6 +559,9 @@ export interface KlineFetchResult {
   lastTime?: number;
 }
 
+// Testnet URL for optimizer - bypasses geo-restrictions for historical data
+const OPTIMIZER_BINANCE_URL = "https://testnet.binancefuture.com";
+
 export async function fetchKlinesPagedForOptimizer(
   symbol: string,
   days: number
@@ -567,24 +570,8 @@ export async function fetchKlinesPagedForOptimizer(
   const startTime = now - days * 24 * 60 * 60 * 1000;
   const barsNeeded = Math.ceil((days * 24 * 60) / 30); // bars per day at 30m
   
-  if (useFallbackData) {
-    // When using fallback, generate more realistic mock data
-    const mockKlines = generateMockKlines(symbol, Math.min(barsNeeded, 1500));
-    if (mockKlines.length === 0 || (mockKlines[0]?.close === 0)) {
-      return {
-        klines: [],
-        barsCount: 0,
-        skippedReason: "MOCK_DATA_NO_PRICE",
-        error: `No known base price for ${symbol} - cannot generate mock data`,
-      };
-    }
-    return {
-      klines: mockKlines,
-      barsCount: mockKlines.length,
-      firstTime: mockKlines[0]?.openTime,
-      lastTime: mockKlines[mockKlines.length - 1]?.closeTime,
-    };
-  }
+  // Optimizer always uses testnet to avoid geo-blocking on historical data
+  const optimizerBaseUrl = OPTIMIZER_BINANCE_URL;
 
   const allKlines: RawKline[] = [];
   let currentStart = startTime;
@@ -592,9 +579,9 @@ export async function fetchKlinesPagedForOptimizer(
 
   try {
     for (let page = 0; page < maxPages && currentStart < now; page++) {
-      // Sequential fetching with rate limit queue
+      // Sequential fetching with rate limit queue - uses testnet
       const raw = await klineQueue.add(async () => {
-        const url = `${config.binance.baseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=1500&startTime=${currentStart}`;
+        const url = `${optimizerBaseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=1500&startTime=${currentStart}`;
         return fetchWithRetry<Array<(string | number)[]>>(url);
       });
       
