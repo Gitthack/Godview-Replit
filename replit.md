@@ -124,6 +124,28 @@ Automates strategy deployment for InTeL paper trading based on optimizer results
 ### Price Audit System
 Compares internal cached prices against live Binance API prices in real-time. Displays differences in basis points and flags discrepancies such as `PRICE_MISMATCH`, `OUT_OF_SPREAD`, and `INVALID_PRICE_ZERO`. A safety guard system logs and intervenes if price differences exceed a threshold, using live Binance prices.
 
+### Comprehensive Audit API (`GET /api/audit`)
+A backend audit endpoint for debugging "perpetual price mismatch causing inflated profit" issues. Returns JSON with:
+- **meta**: appVersion, env, binanceBaseUrl, interval (30m), serverTimeMs
+- **markets**: "USDT-M Futures (fapi)" - confirms using Futures API exclusively
+- **topSymbols**: Top 10 symbols with rank and 24h change %
+- **priceCheck**: Per-symbol price consistency verification including:
+  - `futures`: markPrice, lastPrice, indexPrice, timeMs, latencyMs
+  - `kline`: lastClose, lastCloseTimeMs, barsReturned, interval, latencyMs
+  - `diff`: last_vs_mark_pct, last_vs_kline_pct, mark_vs_kline_pct
+  - `funding`: fundingRate, nextFundingTimeMs
+  - `contract`: contractType, pair, marginAsset, status
+  - `warnings`: Array of issues (last_vs_mark_high, kline_stale, not_perp)
+- **cacheStats**: Cache hit status and TTL values
+- **rateLimitStats**: requestsLast60s, retryCount429, retryCountOther
+- **paperSanity**: Last 20 paper trades with entryPrice, exitPrice, qty, pnl, fees
+
+**Warning Thresholds:**
+- `last_vs_mark_pct > 0.8%` → warning added
+- `last_vs_kline_pct > 1.2%` → warning added
+- `kline closeTime > 35 min stale` → "kline_stale" warning
+- `contractType !== "PERPETUAL"` → "not_perp" warning
+
 ### Price Protection Systems
 Three layers of protection against corrupt P&L from invalid prices:
 1. **Last Known Real Prices Cache** (`lastKnownRealPrices`, `lastKnownRealKlines`): When Binance API fails, fallback data uses the last successfully fetched real prices instead of arbitrary defaults.

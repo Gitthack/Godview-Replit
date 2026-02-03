@@ -26,6 +26,7 @@ import {
   getDiscrepancies,
   getEnvironmentInfo,
   getGuardHitCount,
+  performComprehensiveAudit,
 } from "./audit";
 import {
   createProJob,
@@ -1061,6 +1062,33 @@ export async function registerRoutes(
   });
 
   // ========== AUDIT ROUTES ==========
+  
+  // Comprehensive audit endpoint
+  app.get("/api/audit", async (req, res) => {
+    try {
+      // Get paper trades from InTeL engine
+      const paperState = paperEngine.getState();
+      const paperTrades = paperState.trades.map((t: any, idx: number) => ({
+        id: idx + 1,
+        symbol: t.symbol,
+        side: t.side,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice || null,
+        qty: t.qty,
+        pnl: t.pnl,
+        fee: t.fee,
+        fundingPaid: t.fundingPaid || 0,
+        openedAt: t.openedAt,
+        closedAt: t.closedAt || null,
+      }));
+      
+      const audit = await performComprehensiveAudit(paperTrades);
+      res.json(audit);
+    } catch (error: any) {
+      console.error("Error performing comprehensive audit:", error);
+      res.status(500).json({ error: error.message || "Failed to perform audit" });
+    }
+  });
   
   app.get("/api/audit/env", async (req, res) => {
     try {

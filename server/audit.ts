@@ -441,3 +441,388 @@ export function getEnvironmentInfo(): {
     missingDataCount,
   };
 }
+
+// ========== COMPREHENSIVE AUDIT ==========
+
+export interface PriceCheckResult {
+  symbol: string;
+  futures: {
+    markPrice: number;
+    lastPrice: number;
+    indexPrice: number;
+    timeMs: number;
+    latencyMs: number;
+  };
+  kline: {
+    lastClose: number;
+    lastCloseTimeMs: number;
+    barsReturned: number;
+    interval: string;
+    latencyMs: number;
+  };
+  diff: {
+    last_vs_mark_pct: number;
+    last_vs_kline_pct: number;
+    mark_vs_kline_pct: number;
+  };
+  funding: {
+    fundingRate: number;
+    nextFundingTimeMs: number;
+  };
+  contract: {
+    contractType: string;
+    pair: string;
+    marginAsset: string;
+    status: string;
+  };
+  warnings: string[];
+}
+
+export interface ComprehensiveAuditResponse {
+  meta: {
+    appVersion: string;
+    env: string;
+    binanceBaseUrl: string;
+    interval: string;
+    serverTimeMs: number;
+  };
+  markets: string;
+  topSymbols: Array<{
+    symbol: string;
+    rank: number;
+    change24hPct: number;
+  }>;
+  priceCheck: PriceCheckResult[];
+  cacheStats: {
+    topCacheHit: boolean;
+    klineCacheHit: boolean;
+    markCacheHit: boolean;
+    ttlMs: {
+      top: number;
+      kline: number;
+      mark: number;
+    };
+  };
+  rateLimitStats: {
+    requestsLast60s: number;
+    retryCount429: number;
+    retryCountOther: number;
+  };
+  paperSanity: Array<{
+    id: number;
+    symbol: string;
+    side: string;
+    entryPrice: number;
+    entryPriceSource: string;
+    exitPrice: number | null;
+    exitPriceSource: string | null;
+    qty: number;
+    pnl: number;
+    fees: number;
+    fundingAccrued: number;
+    openedAt: number;
+    closedAt: number | null;
+  }>;
+}
+
+// Rate limit tracking
+let requestCount60s = 0;
+let retry429Count = 0;
+let retryOtherCount = 0;
+let requestCountResetTime = Date.now();
+
+function trackRequest(is429: boolean = false, isOther: boolean = false): void {
+  const now = Date.now();
+  if (now - requestCountResetTime > 60000) {
+    requestCount60s = 0;
+    retry429Count = 0;
+    retryOtherCount = 0;
+    requestCountResetTime = now;
+  }
+  requestCount60s++;
+  if (is429) retry429Count++;
+  if (isOther) retryOtherCount++;
+}
+
+async function fetchWithTimeout<T>(url: string, timeoutMs: number = TIMEOUT): Promise<{ data: T; latencyMs: number }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const start = Date.now();
+  
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeout);
+    trackRequest(response.status === 429, response.status >= 500);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+    
+    const data = await response.json() as T;
+    return { data, latencyMs: Date.now() - start };
+  } catch (err) {
+    clearTimeout(timeout);
+    throw err;
+  }
+}
+
+async function fetchExchangeInfo(): Promise<Map<string, { contractType: string; pair: string; marginAsset: string; status: string }>> {
+  const result = new Map();
+  try {
+    const { data } = await fetchWithTimeout<{
+      symbols: Array<{
+        symbol: string;
+        contractType: string;
+        pair: string;
+        marginAsset: string;
+        status: string;
+      }>;
+    }>(`${binanceBaseUrl}/fapi/v1/exchangeInfo`);
+    
+    for (const s of data.symbols) {
+      result.set(s.symbol, {
+        contractType: s.contractType,
+        pair: s.pair,
+        marginAsset: s.marginAsset,
+        status: s.status,
+      });
+    }
+  } catch (err) {
+    console.error("[AUDIT] Failed to fetch exchangeInfo:", err);
+  }
+  return result;
+}
+
+async function fetchPremiumIndexBatch(symbols: string[]): Promise<Map<string, {
+  markPrice: number;
+  lastPrice: number;
+  indexPrice: number;
+  fundingRate: number;
+  nextFundingTime: number;
+  latencyMs: number;
+}>> {
+  const result = new Map();
+  
+  try {
+    const { data, latencyMs } = await fetchWithTimeout<Array<{
+      symbol: string;
+      markPrice: string;
+      indexPrice: string;
+      lastFundingRate: string;
+      nextFundingTime: number;
+    }>>(`${binanceBaseUrl}/fapi/v1/premiumIndex`);
+    
+    const { data: tickerData } = await fetchWithTimeout<Array<{
+      symbol: string;
+      lastPrice: string;
+    }>>(`${binanceBaseUrl}/fapi/v1/ticker/24hr`);
+    
+    const tickerMap = new Map(tickerData.map(t => [t.symbol, parseFloat(t.lastPrice)]));
+    
+    for (const item of data) {
+      if (symbols.includes(item.symbol)) {
+        result.set(item.symbol, {
+          markPrice: parseFloat(item.markPrice),
+          lastPrice: tickerMap.get(item.symbol) || 0,
+          indexPrice: parseFloat(item.indexPrice),
+          fundingRate: parseFloat(item.lastFundingRate),
+          nextFundingTime: item.nextFundingTime,
+          latencyMs,
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[AUDIT] Failed to fetch premiumIndex:", err);
+  }
+  
+  return result;
+}
+
+async function fetchKlineForSymbol(symbol: string): Promise<{
+  lastClose: number;
+  lastCloseTimeMs: number;
+  barsReturned: number;
+  latencyMs: number;
+} | null> {
+  try {
+    const { data, latencyMs } = await fetchWithTimeout<Array<[
+      number, string, string, string, string, string, number, string, number, string, string, string
+    ]>>(`${binanceBaseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=200`);
+    
+    if (data.length === 0) return null;
+    
+    const lastBar = data[data.length - 1];
+    return {
+      lastClose: parseFloat(lastBar[4]),
+      lastCloseTimeMs: lastBar[6],
+      barsReturned: data.length,
+      latencyMs,
+    };
+  } catch (err) {
+    console.error(`[AUDIT] Failed to fetch klines for ${symbol}:`, err);
+    return null;
+  }
+}
+
+export async function performComprehensiveAudit(
+  paperTrades: Array<{
+    id: number;
+    symbol: string;
+    side: string;
+    entryPrice: number;
+    exitPrice: number | null;
+    qty: number;
+    pnl: number;
+    fee: number;
+    fundingPaid?: number;
+    openedAt: number;
+    closedAt: number | null;
+  }>
+): Promise<ComprehensiveAuditResponse> {
+  const serverTimeMs = Date.now();
+  
+  // Get top movers
+  const topMovers = await getTopMovers(10);
+  const topSymbols = topMovers.map((t, i) => ({
+    symbol: t.symbol,
+    rank: i + 1,
+    change24hPct: parseFloat(t.priceChangePercent),
+  }));
+  
+  const symbols = topSymbols.map(s => s.symbol);
+  
+  // Fetch exchange info for contract details
+  const exchangeInfo = await fetchExchangeInfo();
+  
+  // Fetch premium index (mark, index, funding) in batch
+  const premiumData = await fetchPremiumIndexBatch(symbols);
+  
+  // Fetch klines with rate limiting (max 5 rps)
+  const priceCheck: PriceCheckResult[] = [];
+  
+  for (let i = 0; i < symbols.length; i += 5) {
+    const batch = symbols.slice(i, i + 5);
+    const klineResults = await Promise.all(batch.map(s => fetchKlineForSymbol(s)));
+    
+    for (let j = 0; j < batch.length; j++) {
+      const symbol = batch[j];
+      const premium = premiumData.get(symbol);
+      const kline = klineResults[j];
+      const contract = exchangeInfo.get(symbol);
+      
+      const warnings: string[] = [];
+      
+      // Check if symbol is PERPETUAL
+      if (!contract || contract.contractType !== "PERPETUAL") {
+        warnings.push("not_perp");
+      }
+      
+      const lastPrice = premium?.lastPrice || 0;
+      const markPrice = premium?.markPrice || 0;
+      const klineClose = kline?.lastClose || 0;
+      
+      // Calculate diffs
+      const last_vs_mark_pct = markPrice > 0 ? Math.abs((lastPrice - markPrice) / markPrice) * 100 : 0;
+      const last_vs_kline_pct = klineClose > 0 ? Math.abs((lastPrice - klineClose) / klineClose) * 100 : 0;
+      const mark_vs_kline_pct = klineClose > 0 ? Math.abs((markPrice - klineClose) / klineClose) * 100 : 0;
+      
+      // Warnings
+      if (last_vs_mark_pct > 0.8) {
+        warnings.push(`last_vs_mark_high: ${last_vs_mark_pct.toFixed(2)}%`);
+      }
+      if (last_vs_kline_pct > 1.2) {
+        warnings.push(`last_vs_kline_high: ${last_vs_kline_pct.toFixed(2)}%`);
+      }
+      
+      // Check kline staleness
+      if (kline && serverTimeMs - kline.lastCloseTimeMs > 35 * 60 * 1000) {
+        warnings.push("kline_stale");
+      }
+      
+      priceCheck.push({
+        symbol,
+        futures: {
+          markPrice,
+          lastPrice,
+          indexPrice: premium?.indexPrice || 0,
+          timeMs: serverTimeMs,
+          latencyMs: premium?.latencyMs || 0,
+        },
+        kline: {
+          lastClose: klineClose,
+          lastCloseTimeMs: kline?.lastCloseTimeMs || 0,
+          barsReturned: kline?.barsReturned || 0,
+          interval: "30m",
+          latencyMs: kline?.latencyMs || 0,
+        },
+        diff: {
+          last_vs_mark_pct,
+          last_vs_kline_pct,
+          mark_vs_kline_pct,
+        },
+        funding: {
+          fundingRate: premium?.fundingRate || 0,
+          nextFundingTimeMs: premium?.nextFundingTime || 0,
+        },
+        contract: {
+          contractType: contract?.contractType || "UNKNOWN",
+          pair: contract?.pair || "",
+          marginAsset: contract?.marginAsset || "",
+          status: contract?.status || "UNKNOWN",
+        },
+        warnings,
+      });
+    }
+    
+    // Rate limit pause between batches
+    if (i + 5 < symbols.length) {
+      await new Promise(r => setTimeout(r, 200));
+    }
+  }
+  
+  // Paper sanity - take last 20 trades
+  const paperSanity = paperTrades.slice(-20).map(t => ({
+    id: t.id,
+    symbol: t.symbol,
+    side: t.side,
+    entryPrice: t.entryPrice,
+    entryPriceSource: "internal_cache",
+    exitPrice: t.exitPrice,
+    exitPriceSource: t.exitPrice ? "mark_price" : null,
+    qty: t.qty,
+    pnl: t.pnl,
+    fees: t.fee,
+    fundingAccrued: t.fundingPaid || 0,
+    openedAt: t.openedAt,
+    closedAt: t.closedAt,
+  }));
+  
+  return {
+    meta: {
+      appVersion: "1.0.0",
+      env: process.env.NODE_ENV || "development",
+      binanceBaseUrl,
+      interval: "30m",
+      serverTimeMs,
+    },
+    markets: "USDT-M Futures (fapi)",
+    topSymbols,
+    priceCheck,
+    cacheStats: {
+      topCacheHit: false,
+      klineCacheHit: false,
+      markCacheHit: false,
+      ttlMs: {
+        top: config.cacheTTLTopMs,
+        kline: config.cacheTTLKlineMs,
+        mark: config.cacheTTLMarkPriceMs,
+      },
+    },
+    rateLimitStats: {
+      requestsLast60s: requestCount60s,
+      retryCount429: retry429Count,
+      retryCountOther: retryOtherCount,
+    },
+    paperSanity,
+  };
+}

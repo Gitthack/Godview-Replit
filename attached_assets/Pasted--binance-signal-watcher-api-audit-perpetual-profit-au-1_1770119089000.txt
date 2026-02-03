@@ -1,0 +1,42 @@
+目标：在现有项目（binance-signal-watcher）里新增一个后端审计接口 /api/audit，用于排查“perpetual 价格不对导致 profit 虚高”的问题。不要改现有 /audit 页面和其他策略逻辑，只新增接口与必要的内部校验工具。
+
+要求：
+1）新增 GET /api/audit，返回 JSON，包含以下字段：
+- meta: { appVersion, env: (NODE_ENV), binanceBaseUrl, interval:"30m", serverTimeMs }
+- markets: 当前系统实际使用的市场类型，必须明确写：USDT-M Futures（fapi）或 Spot（api）或 COIN-M（dapi）
+- topSymbols: 当前 top 榜前 10 个 symbol（用于扫描），每个 symbol 带 {symbol, rank, change24hPct}
+- priceCheck: 对 topSymbols 逐个做价格一致性核验（并发受限），每个 symbol 输出：
+  {symbol,
+   futures: {markPrice, lastPrice, indexPrice, timeMs},
+   kline: {lastClose, lastCloseTimeMs, barsReturned, interval},
+   diff: {last_vs_mark_pct, last_vs_kline_pct, mark_vs_kline_pct},
+   funding: {fundingRate, nextFundingTimeMs},
+   contract: {contractType, pair, marginAsset, status}
+  }
+- cacheStats: { topCacheHit, klineCacheHit, markCacheHit, ttlMs... }
+- rateLimitStats: 最近 60 秒请求数、429 次数、重试次数
+- paperSanity: 抽样最近 20 笔 paper trades（如果有存储），输出：
+  {id, symbol, side, entryPrice, entryPriceSource, exitPrice, exitPriceSource, qty, pnl, fees, fundingAccrued, openedAt, closedAt}
+
+2）实现方式：
+- 统一走 Binance Futures USDT-M API（fapi），不要混用 spot。
+- 获取合约信息：GET /fapi/v1/exchangeInfo
+- 获取 mark/index：GET /fapi/v1/premiumIndex?symbol=...
+- 获取 24h：GET /fapi/v1/ticker/24hr
+- 获取 klines：GET /fapi/v1/klines?interval=30m&limit=200
+- 获取 funding：GET /fapi/v1/fundingRate?symbol=...&limit=1 或 premiumIndex 的 lastFundingRate/nextFundingTime（按你现有代码一致的来源）
+- 需要对并发做限制：最多 5 rps（复用你现有的 klineFetchRateLimitPerSecond 或实现 p-limit）
+- 所有请求都要带超时（比如 8000ms）和重试（429/5xx 退避重试 2 次）
+- 返回 JSON 时附带每个子请求的耗时（latencyMs），方便定位 optimizer/audit 慢的原因。
+
+3）输出必须可读、可用于人工排错：
+- 如果发现某个 symbol 的 last_vs_mark_pct > 0.8% 或 last_vs_kline_pct > 1.2%，在该 symbol 下追加 warnings 数组。
+- 如果 kline 最后一个 bar 的 closeTime 比 serverTime 落后超过 35 分钟，追加 warning：kline_stale。
+- 如果 symbol 在 exchangeInfo 不存在或不是 PERPETUAL，追加 warning：not_perp。
+
+4）不要泄露密钥：所有审计接口不得返回 BINANCE_API_KEY、不得返回任何 header。
+
+交付：
+- 新增必要的文件/模块（比如 lib/audit.js、routes/audit.js）。
+- 在 README 简述如何访问 /api/audit。
+- 保持现有页面不变，新增接口不影响原本运行。
