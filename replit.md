@@ -66,12 +66,24 @@ Monitors all paper trading accounts in real-time, providing metrics like Today P
 ### Strategy Optimizer
 Provides walk-forward parameter optimization for LONG and SHORT strategies with SSE streaming for progress updates. It includes configurable options for strategy side, data days, symbols, parameter sets, and walk-forward settings. Position sizing can be based on risk percentage or fixed margin. Trades are recorded, and a scoring formula (`returnPct - 1.5*maxDD + 0.2*log(trades) - 0.8*feesRatio`) ranks strategy performance.
 
+**Quick Mode Toggle:**
+- Quick Mode (default): 60 days / 15 symbols / 20 candidates for fast iterations
+- Full Mode: 180 days / 30 symbols / 80 candidates for comprehensive analysis
+
+**Performance Optimizations:**
+- Disk caching for klines with gzip compression (6-hour TTL) in `/data/klines_cache/`
+- Token bucket rate limiter (10 tokens, 20 req/sec refill) with 429 backoff and exponential retry
+- Background polling pause/resume during optimizer runs to prevent rate limit conflicts
+- Real-time stats streaming via SSE: cache hits, disk hits, API fetches, 429 retries, avg fetch time
+- Results streamed per-candidate as they complete for immediate feedback
+
 **Diagnostics System:**
 - Data Health panel shows LIVE/FALLBACK data source, Binance base URL, cached prices, and time drift
 - Per-symbol diagnostics tracking: bars count, signal count, skip reasons
 - "Why 0 Trades?" explanation panel when all results have zero trades
 - Signal counting uses sampling (every ~48 bars) to avoid O(n²) complexity
 - Paginated kline fetching (1500 bars/page) with rate limiting for multi-day historical data
+- Stats panel shows cache performance metrics during optimization
 
 ### Auto Deploy Dashboard
 Automates strategy deployment for InTeL paper trading based on optimizer results. It evaluates optimizer winners every 60 seconds (when enabled) and deploys strategies that meet predefined eligibility thresholds (min win rate, min trades, max drawdown, max fees ratio, min score). Includes version tracking and deployment history.
