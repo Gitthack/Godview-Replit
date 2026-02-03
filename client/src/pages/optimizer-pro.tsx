@@ -102,7 +102,7 @@ export default function OptimizerPro() {
 
   const startMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/optimizer_pro/start", {
+      const payload = {
         side,
         days,
         topK,
@@ -118,24 +118,26 @@ export default function OptimizerPro() {
           fundingMode,
         },
         thresholds: {
-          minTrades,
-          maxDrawdownPct: maxDrawdown / 100,
-          minWinRate: minWinRate / 100,
-          minScore,
-          maxFeesRatio,
+          minTrades: minTrades || 10,
+          maxDrawdownPct: maxDrawdown || 20,
+          minWinRate: (minWinRate || 45) / 100,
+          minScore: minScore || 5,
+          maxFeesRatio: maxFeesRatio || 0.15,
           minStability: 2,
           maxOverfitRatio: 2,
         },
         accountConfig: {
-          initialEquityUSDT: initialEquity,
-          leverage,
+          initialEquityUSDT: initialEquity || 1000,
+          leverage: leverage || 3,
           positionSizingMode: "RISK_PCT",
-          riskPerTrade,
+          riskPerTrade: riskPerTrade || 1,
           marginPerTradeUSDT: 100,
           maxMarginUsePct: 0.9,
-          maxOpenPositions,
+          maxOpenPositions: maxOpenPositions || 1,
         },
-      });
+      };
+      console.log("[OptimizerPro] Starting with payload:", JSON.stringify(payload, null, 2));
+      const res = await apiRequest("POST", "/api/optimizer_pro/start", payload);
       return res.json();
     },
     onSuccess: (data) => {
