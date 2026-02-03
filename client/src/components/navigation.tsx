@@ -1,6 +1,5 @@
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { TrendingUp, Wallet, Zap, ArrowUpDown, Beaker, BarChart3, Settings2, Rocket, Shield } from "lucide-react";
 
@@ -33,9 +32,9 @@ export function Navigation() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="max-w-7xl mx-auto px-2 sm:px-4 md:px-6">
-        <div className="flex items-center flex-wrap h-12 sm:h-14 gap-2">
-          <div className="shrink-0">
+      <div className="max-w-7xl mx-auto">
+        <div className="flex items-center h-14 gap-1 px-2">
+          <div className="shrink-0 mr-1">
             <Badge 
               className={isTestnet 
                 ? "bg-red-500 text-white animate-pulse" 
@@ -47,31 +46,32 @@ export function Navigation() {
             </Badge>
           </div>
 
-          <div className="relative flex-1 overflow-hidden">
-            <nav className="flex items-center flex-wrap overflow-x-auto scrollbar-hide">
-              <div className="flex items-center flex-wrap gap-1">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = location === item.href;
-                  
-                  return (
-                    <Link key={item.href} href={item.href}>
-                      <Button
-                        variant={isActive ? "secondary" : "ghost"}
-                        size="sm"
-                        className="gap-1"
-                        data-testid={`button-nav-${item.id}`}
-                      >
-                        <Icon className={`w-3.5 h-3.5 ${item.color}`} />
-                        <span className="text-xs">{item.label}</span>
-                      </Button>
-                    </Link>
-                  );
-                })}
-              </div>
-            </nav>
-            <div className="absolute right-0 top-0 bottom-0 w-6 bg-gradient-to-l from-background to-transparent pointer-events-none sm:hidden" />
-          </div>
+          <nav className="flex-1 overflow-x-auto scrollbar-hide">
+            <div className="flex items-stretch gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = location === item.href;
+                
+                return (
+                  <Link key={item.href} href={item.href}>
+                    <div
+                      className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-md cursor-pointer transition-colors shrink-0 min-w-[48px] ${
+                        isActive 
+                          ? "bg-secondary text-secondary-foreground" 
+                          : "hover:bg-accent hover:text-accent-foreground"
+                      }`}
+                      data-testid={`button-nav-${item.id}`}
+                    >
+                      <Icon className={`w-4 h-4 ${item.color}`} />
+                      <span className="text-[10px] mt-0.5 whitespace-nowrap">{item.label}</span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+          
+          <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-background to-transparent pointer-events-none" />
         </div>
       </div>
     </header>
