@@ -119,8 +119,8 @@ export default function OptimizerPro() {
         },
         thresholds: {
           minTrades,
-          maxDrawdownPct: maxDrawdown,
-          minWinRate,
+          maxDrawdownPct: maxDrawdown / 100,
+          minWinRate: minWinRate / 100,
           minScore,
           maxFeesRatio,
           minStability: 2,
