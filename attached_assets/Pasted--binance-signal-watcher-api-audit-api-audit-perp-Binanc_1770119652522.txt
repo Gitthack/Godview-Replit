@@ -1,0 +1,75 @@
+你在现有项目 binance-signal-watcher 上修改 /api/audit 的实现，目标：解决访问 /api/audit 超时，并让它成为“可验证 perp 价格是否跟 Binance USDT-M Futures 实盘一致”的审计接口。注意：不要改现有交易策略逻辑、不要改其它页面路由；只新增/改动审计相关模块与接口即可。
+
+当前问题：/api/audit 请求经常超时（移动端打不开），导致无法定位“paper PnL 过高是不是抓错 perpetual 价格源”。
+
+【必须达成】
+1) /api/audit 必须在 1-2 秒内返回（永远秒回）。
+2) 审计数据必须来自 Binance USDT-M Futures（fapi），不得混用 spot（api）或 coin-m（dapi）。
+3) 审计必须能验证：榜单、mark price、kline close 是否同市场同 symbol，并输出差值和 warnings。
+4) 所有外部请求必须有硬超时（AbortController），每个请求建议 8000ms，失败可重试最多 1-2 次（429/5xx 退避）。
+5) 并发控制：对 Binance 请求并发限制（例如 p-limit），整体不超过 5 rps（复用你现有 rate limit 配置即可）。
+6) 不得返回任何密钥、header、cookie。
+
+【接口设计：两段式，避免超时】
+A. GET /api/audit
+- 永远秒回，返回“最新审计快照”（来自内存 cache + 持久化文件或 KV）。
+- 返回结构：{meta, lastUpdatedMs, status, snapshot, warningsSummary}
+- 如果没有快照，snapshot 为空但也必须秒回，同时提示 user 去调用 /api/audit/run。
+
+B. POST /api/audit/run
+- 触发一次完整审计刷新（后台任务），立即返回 {jobId, startedAtMs}。
+- 后台审计完成后更新快照（供 /api/audit 读取），并写入 logs。
+
+C. GET /api/audit/progress?jobId=...
+- 返回进度百分比 + 最新 30 行日志（复用你 optimizer 的 progress log 机制）。
+- （可选）实现 SSE：GET /api/audit/stream?jobId=...，前端可以实时显示“Fetched x/y symbols”。
+
+【审计逻辑：重点是价格一致性】
+审计只扫 Top N（默认 10，不要默认 50），并允许 query 调整：
+- GET /api/audit/run?top=10&klineLimit=200
+- top 最大 30，避免移动端卡死与 Binance 限流。
+
+对每个 symbol（确保它是 PERPETUAL 且 TRADING）拉取：
+1) exchangeInfo: /fapi/v1/exchangeInfo （只在冷启动或 TTL 到期拉一次，缓存 30min）
+2) premiumIndex: /fapi/v1/premiumIndex?symbol=XXX （拿 markPrice/indexPrice/nextFundingTime）
+3) 24hr: /fapi/v1/ticker/24hr?symbol=XXX （拿 lastPrice/priceChangePercent）
+4) klines: /fapi/v1/klines?symbol=XXX&interval=30m&limit=klineLimit
+
+输出每个 symbol 的记录：
+{
+ symbol,
+ contract:{contractType,pair,marginAsset,status},
+ futures:{markPrice,lastPrice,indexPrice,timeMs},
+ kline:{lastClose,lastCloseTimeMs,barsReturned,interval},
+ diff:{last_vs_mark_pct,last_vs_kline_pct,mark_vs_kline_pct},
+ funding:{fundingRate,nextFundingTimeMs},
+ latencyMs:{exchangeInfo,premiumIndex,ticker24h,klines,total},
+ warnings:[...]
+}
+
+Warnings 规则（必须实现）：
+- 若 exchangeInfo 不存在或 contractType != PERPETUAL：warning "not_perp"
+- 若 status != TRADING：warning "not_trading"
+- abs(last-mark)/mark > 0.8%：warning "last_mark_diverge"
+- abs(last-klineClose)/last > 1.2%：warning "last_kline_diverge"
+- serverTime - lastCloseTime > 35min：warning "kline_stale"
+- klines barsReturned < 50：warning "kline_too_few"
+
+Meta 里必须包含：
+- binanceBaseUrl（你现在配置的）
+- market= "USDT-M Futures (fapi)"
+- interval="30m"
+- serverTimeMs（从 /fapi/v1/time 拿，缓存 5s）
+
+【性能要求】
+- 默认 top=10
+- exchangeInfo 必须缓存 30min
+- 每个 symbol 的 premiumIndex/ticker/klines 可以并发，但整体并发必须受限（p-limit），不要一次发 30*3 个请求打爆。
+- 所有请求强制超时 + 最多 2 次重试，否则记录 error 并继续下一个 symbol，不允许整任务失败导致 job 卡死。
+- job 执行过程持续写 progress log：Fetched x/y symbols (n with data)...
+
+【交付内容】
+- 新增/修改文件：lib/auditRunner.js, routes/audit.js（名称可调整但要清晰）
+- 加入最小持久化：将最新快照写到 ./data/audit_snapshot.json（没有就创建）
+- README 增加说明：如何运行审计、如何查看快照、如何调 top/klineLimit
+- 保证不影响现有页面和策略运行

@@ -28,6 +28,8 @@ import {
   getGuardHitCount,
   performComprehensiveAudit,
 } from "./audit";
+import * as auditRunner from "./audit-runner";
+import { config } from "./config";
 import {
   createProJob,
   startProOptimization,
@@ -1066,7 +1068,44 @@ export async function registerRoutes(
   // Comprehensive audit endpoint
   app.get("/api/audit", async (req, res) => {
     try {
-      // Get paper trades from InTeL engine
+      const snapshot = auditRunner.getSnapshot();
+      const job = auditRunner.getCurrentJob();
+      
+      res.json({
+        meta: snapshot?.meta || {
+          appVersion: "1.0.0",
+          env: process.env.NODE_ENV || "development",
+          binanceBaseUrl: config.binanceBaseUrl || "https://testnet.binancefuture.com",
+          market: "USDT-M Futures (fapi)",
+          interval: "30m",
+          serverTimeMs: Date.now(),
+        },
+        lastUpdatedMs: snapshot?.lastUpdatedMs || null,
+        status: job?.status === "running" ? "running" : (snapshot ? "ready" : "no_snapshot"),
+        snapshot: snapshot || null,
+        warningsSummary: snapshot?.warningsSummary || { total: 0, byType: {} },
+        message: snapshot ? null : "No audit snapshot available. Call POST /api/audit/run to generate one.",
+      });
+    } catch (error: any) {
+      console.error("Error getting audit snapshot:", error);
+      res.status(500).json({ error: error.message || "Failed to get audit" });
+    }
+  });
+
+  app.post("/api/audit/run", async (req, res) => {
+    try {
+      const top = Math.min(parseInt(req.query.top as string) || 10, 30);
+      const klineLimit = Math.min(parseInt(req.query.klineLimit as string) || 200, 500);
+      
+      if (auditRunner.isJobRunning()) {
+        const job = auditRunner.getCurrentJob();
+        return res.json({ 
+          jobId: job!.jobId, 
+          startedAtMs: job!.startedAtMs,
+          message: "Audit already running"
+        });
+      }
+      
       const paperState = paperEngine.getState();
       const paperTrades = paperState.trades.map((t: any, idx: number) => ({
         id: idx + 1,
@@ -1077,17 +1116,66 @@ export async function registerRoutes(
         qty: t.qty,
         pnl: t.pnl,
         fee: t.fee,
-        fundingPaid: t.fundingPaid || 0,
-        openedAt: t.openedAt,
-        closedAt: t.closedAt || null,
       }));
       
-      const audit = await performComprehensiveAudit(paperTrades);
-      res.json(audit);
+      const jobId = await auditRunner.runAudit(paperTrades, top, klineLimit);
+      res.json({ jobId, startedAtMs: Date.now() });
     } catch (error: any) {
-      console.error("Error performing comprehensive audit:", error);
-      res.status(500).json({ error: error.message || "Failed to perform audit" });
+      console.error("Error starting audit:", error);
+      res.status(500).json({ error: error.message || "Failed to start audit" });
     }
+  });
+
+  app.get("/api/audit/progress", async (req, res) => {
+    try {
+      const jobId = req.query.jobId as string;
+      if (!jobId) {
+        return res.status(400).json({ error: "jobId required" });
+      }
+      
+      const progress = auditRunner.getJobProgress(jobId);
+      if (!progress) {
+        return res.status(404).json({ error: "Job not found" });
+      }
+      
+      res.json(progress);
+    } catch (error: any) {
+      console.error("Error getting audit progress:", error);
+      res.status(500).json({ error: error.message || "Failed to get progress" });
+    }
+  });
+
+  app.get("/api/audit/stream", async (req, res) => {
+    const jobId = req.query.jobId as string;
+    if (!jobId) {
+      return res.status(400).json({ error: "jobId required" });
+    }
+    
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+    
+    const interval = setInterval(() => {
+      const progress = auditRunner.getJobProgress(jobId);
+      if (!progress) {
+        res.write(`data: ${JSON.stringify({ error: "Job not found" })}\n\n`);
+        clearInterval(interval);
+        res.end();
+        return;
+      }
+      
+      res.write(`data: ${JSON.stringify(progress)}\n\n`);
+      
+      if (progress.status !== "running") {
+        clearInterval(interval);
+        res.end();
+      }
+    }, 500);
+    
+    req.on("close", () => {
+      clearInterval(interval);
+    });
   });
   
   app.get("/api/audit/env", async (req, res) => {

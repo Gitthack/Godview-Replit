@@ -124,27 +124,54 @@ Automates strategy deployment for InTeL paper trading based on optimizer results
 ### Price Audit System
 Compares internal cached prices against live Binance API prices in real-time. Displays differences in basis points and flags discrepancies such as `PRICE_MISMATCH`, `OUT_OF_SPREAD`, and `INVALID_PRICE_ZERO`. A safety guard system logs and intervenes if price differences exceed a threshold, using live Binance prices.
 
-### Comprehensive Audit API (`GET /api/audit`)
-A backend audit endpoint for debugging "perpetual price mismatch causing inflated profit" issues. Returns JSON with:
-- **meta**: appVersion, env, binanceBaseUrl, interval (30m), serverTimeMs
-- **markets**: "USDT-M Futures (fapi)" - confirms using Futures API exclusively
-- **topSymbols**: Top 10 symbols with rank and 24h change %
-- **priceCheck**: Per-symbol price consistency verification including:
-  - `futures`: markPrice, lastPrice, indexPrice, timeMs, latencyMs
-  - `kline`: lastClose, lastCloseTimeMs, barsReturned, interval, latencyMs
-  - `diff`: last_vs_mark_pct, last_vs_kline_pct, mark_vs_kline_pct
-  - `funding`: fundingRate, nextFundingTimeMs
-  - `contract`: contractType, pair, marginAsset, status
-  - `warnings`: Array of issues (last_vs_mark_high, kline_stale, not_perp)
-- **cacheStats**: Cache hit status and TTL values
-- **rateLimitStats**: requestsLast60s, retryCount429, retryCountOther
-- **paperSanity**: Last 20 paper trades with entryPrice, exitPrice, qty, pnl, fees
+### Comprehensive Audit API (Two-Stage Design)
+A backend audit system for debugging "perpetual price mismatch causing inflated profit" issues. Uses a two-stage design for instant responses.
+
+**Endpoints:**
+- `GET /api/audit` - Returns cached snapshot instantly (<100ms), never times out
+- `POST /api/audit/run?top=10&klineLimit=200` - Triggers background audit job
+- `GET /api/audit/progress?jobId=...` - Returns progress % and last 30 log lines
+- `GET /api/audit/stream?jobId=...` - SSE stream for real-time progress
+
+**GET /api/audit Response:**
+```json
+{
+  "meta": { "appVersion", "env", "binanceBaseUrl", "market", "interval", "serverTimeMs" },
+  "lastUpdatedMs": 1234567890,
+  "status": "ready" | "running" | "no_snapshot",
+  "snapshot": { ... },
+  "warningsSummary": { "total": 5, "byType": { "not_perp": 2, "kline_stale": 3 } }
+}
+```
+
+**Snapshot Data (per symbol):**
+- `contract`: contractType, pair, marginAsset, status
+- `futures`: markPrice, lastPrice, indexPrice, timeMs
+- `kline`: lastClose, lastCloseTimeMs, barsReturned, interval
+- `diff`: last_vs_mark_pct, last_vs_kline_pct, mark_vs_kline_pct
+- `funding`: fundingRate, nextFundingTimeMs
+- `latencyMs`: premiumIndex, ticker24h, klines, total
+- `warnings`: Array of issues
 
 **Warning Thresholds:**
-- `last_vs_mark_pct > 0.8%` → warning added
-- `last_vs_kline_pct > 1.2%` → warning added
-- `kline closeTime > 35 min stale` → "kline_stale" warning
-- `contractType !== "PERPETUAL"` → "not_perp" warning
+- `last_vs_mark_pct > 0.8%` → "last_mark_diverge"
+- `last_vs_kline_pct > 1.2%` → "last_kline_diverge"
+- `kline closeTime > 35 min stale` → "kline_stale"
+- `barsReturned < 50` → "kline_too_few"
+- `contractType !== "PERPETUAL"` → "not_perp"
+- `status !== "TRADING"` → "not_trading"
+- `markPrice = 0` → "mark_price_unavailable"
+- `markPrice = 0 && lastPrice = 0` → "price_unavailable"
+- `klineClose = 0` → "kline_unavailable"
+
+**Parameters:**
+- `top`: Number of symbols (default 10, max 30)
+- `klineLimit`: Klines per symbol (default 200, max 500)
+
+**Performance:**
+- exchangeInfo cached 30 minutes
+- All requests have 8s timeout with 2 retry max
+- Snapshot persisted to `./data/audit_snapshot.json`
 
 ### Price Protection Systems
 Three layers of protection against corrupt P&L from invalid prices:

@@ -1,0 +1,391 @@
+{
+  "meta": {
+    "appVersion": "1.0.0",
+    "env": "development",
+    "binanceBaseUrl": "https://testnet.binancefuture.com",
+    "market": "USDT-M Futures (fapi)",
+    "interval": "30m",
+    "serverTimeMs": 1770120100843
+  },
+  "lastUpdatedMs": 1770120100843,
+  "status": "ready",
+  "topSymbols": [
+    {
+      "symbol": "测试测试USDT",
+      "rank": 1,
+      "change24hPct": 173.333
+    },
+    {
+      "symbol": "BULLAUSDT",
+      "rank": 2,
+      "change24hPct": 119.878
+    },
+    {
+      "symbol": "ZILUSDT",
+      "rank": 3,
+      "change24hPct": 64.508
+    },
+    {
+      "symbol": "BIRBUSDT",
+      "rank": 4,
+      "change24hPct": 43.993
+    },
+    {
+      "symbol": "CHESSUSDT",
+      "rank": 5,
+      "change24hPct": 37.017
+    }
+  ],
+  "priceCheck": [
+    {
+      "symbol": "测试测试USDT",
+      "contract": {
+        "contractType": "PERPETUAL",
+        "pair": "测试测试USDT",
+        "marginAsset": "USDT",
+        "status": "TRADING"
+      },
+      "futures": {
+        "markPrice": 0,
+        "lastPrice": 0.328,
+        "indexPrice": 0,
+        "timeMs": 1770120097803
+      },
+      "kline": {
+        "lastClose": 0.328,
+        "lastCloseTimeMs": 1770121799999,
+        "barsReturned": 100,
+        "interval": "30m"
+      },
+      "diff": {
+        "last_vs_mark_pct": -1,
+        "last_vs_kline_pct": 0,
+        "mark_vs_kline_pct": -1
+      },
+      "funding": {
+        "fundingRate": 0,
+        "nextFundingTimeMs": 0
+      },
+      "latencyMs": {
+        "premiumIndex": 109,
+        "ticker24h": 113,
+        "klines": 110,
+        "total": 332
+      },
+      "warnings": [
+        "mark_price_unavailable"
+      ]
+    },
+    {
+      "symbol": "BULLAUSDT",
+      "contract": {
+        "contractType": "PERPETUAL",
+        "pair": "BULLAUSDT",
+        "marginAsset": "USDT",
+        "status": "TRADING"
+      },
+      "futures": {
+        "markPrice": 0,
+        "lastPrice": 0.03999,
+        "indexPrice": 0,
+        "timeMs": 1770120098478
+      },
+      "kline": {
+        "lastClose": 0.03929,
+        "lastCloseTimeMs": 1770121799999,
+        "barsReturned": 100,
+        "interval": "30m"
+      },
+      "diff": {
+        "last_vs_mark_pct": -1,
+        "last_vs_kline_pct": 1.7816238228556867,
+        "mark_vs_kline_pct": -1
+      },
+      "funding": {
+        "fundingRate": 0,
+        "nextFundingTimeMs": 0
+      },
+      "latencyMs": {
+        "premiumIndex": 109,
+        "ticker24h": 289,
+        "klines": 277,
+        "total": 675
+      },
+      "warnings": [
+        "mark_price_unavailable",
+        "last_kline_diverge"
+      ]
+    },
+    {
+      "symbol": "ZILUSDT",
+      "contract": {
+        "contractType": "PERPETUAL",
+        "pair": "ZILUSDT",
+        "marginAsset": "USDT",
+        "status": "TRADING"
+      },
+      "futures": {
+        "markPrice": 0,
+        "lastPrice": 0.00687,
+        "indexPrice": 0,
+        "timeMs": 1770120099317
+      },
+      "kline": {
+        "lastClose": 0.00683,
+        "lastCloseTimeMs": 1770121799999,
+        "barsReturned": 100,
+        "interval": "30m"
+      },
+      "diff": {
+        "last_vs_mark_pct": -1,
+        "last_vs_kline_pct": 0.585651537335287,
+        "mark_vs_kline_pct": -1
+      },
+      "funding": {
+        "fundingRate": 0,
+        "nextFundingTimeMs": 0
+      },
+      "latencyMs": {
+        "premiumIndex": 279,
+        "ticker24h": 276,
+        "klines": 284,
+        "total": 839
+      },
+      "warnings": [
+        "mark_price_unavailable"
+      ]
+    },
+    {
+      "symbol": "BIRBUSDT",
+      "contract": {
+        "contractType": "PERPETUAL",
+        "pair": "BIRBUSDT",
+        "marginAsset": "USDT",
+        "status": "TRADING"
+      },
+      "futures": {
+        "markPrice": 0,
+        "lastPrice": 0.32517,
+        "indexPrice": 0,
+        "timeMs": 1770120100008
+      },
+      "kline": {
+        "lastClose": 0.33366,
+        "lastCloseTimeMs": 1770119999999,
+        "barsReturned": 100,
+        "interval": "30m"
+      },
+      "diff": {
+        "last_vs_mark_pct": -1,
+        "last_vs_kline_pct": 2.54450638374393,
+        "mark_vs_kline_pct": -1
+      },
+      "funding": {
+        "fundingRate": 0,
+        "nextFundingTimeMs": 0
+      },
+      "latencyMs": {
+        "premiumIndex": 294,
+        "ticker24h": 102,
+        "klines": 295,
+        "total": 691
+      },
+      "warnings": [
+        "mark_price_unavailable",
+        "last_kline_diverge"
+      ]
+    },
+    {
+      "symbol": "CHESSUSDT",
+      "contract": {
+        "contractType": "PERPETUAL",
+        "pair": "CHESSUSDT",
+        "marginAsset": "USDT",
+        "status": "TRADING"
+      },
+      "futures": {
+        "markPrice": 0,
+        "lastPrice": 0.02812,
+        "indexPrice": 0,
+        "timeMs": 1770120100843
+      },
+      "kline": {
+        "lastClose": 0.02799,
+        "lastCloseTimeMs": 1770121799999,
+        "barsReturned": 100,
+        "interval": "30m"
+      },
+      "diff": {
+        "last_vs_mark_pct": -1,
+        "last_vs_kline_pct": 0.4644515898535126,
+        "mark_vs_kline_pct": -1
+      },
+      "funding": {
+        "fundingRate": 0,
+        "nextFundingTimeMs": 0
+      },
+      "latencyMs": {
+        "premiumIndex": 263,
+        "ticker24h": 277,
+        "klines": 295,
+        "total": 835
+      },
+      "warnings": [
+        "mark_price_unavailable"
+      ]
+    }
+  ],
+  "warningsSummary": {
+    "total": 7,
+    "byType": {
+      "mark_price_unavailable": 5,
+      "last_kline_diverge": 2
+    }
+  },
+  "paperSanity": [
+    {
+      "id": 1,
+      "symbol": "HUSDT",
+      "exitPrice": null,
+      "qty": 43036.668,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 2,
+      "symbol": "THEUSDT",
+      "exitPrice": null,
+      "qty": 21748.586,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 3,
+      "symbol": "OBOLUSDT",
+      "exitPrice": null,
+      "qty": 211416.48,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 4,
+      "symbol": "HUSDT",
+      "exitPrice": null,
+      "qty": 43036.668,
+      "pnl": -156.63214,
+      "fees": 1.9381224
+    },
+    {
+      "id": 5,
+      "symbol": "THEUSDT",
+      "exitPrice": null,
+      "qty": 21748.586,
+      "pnl": -101.96,
+      "fees": 1.9599999
+    },
+    {
+      "id": 6,
+      "symbol": "OBOLUSDT",
+      "exitPrice": null,
+      "qty": 211416.48,
+      "pnl": -147.46715,
+      "fees": 1.9417897
+    },
+    {
+      "id": 7,
+      "symbol": "ADAUSDT",
+      "exitPrice": null,
+      "qty": 10807.583,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 8,
+      "symbol": "ADAUSDT",
+      "exitPrice": null,
+      "qty": 5403.7915,
+      "pnl": 80.4109,
+      "fees": 1.0325774
+    },
+    {
+      "id": 9,
+      "symbol": "ADAUSDT",
+      "exitPrice": null,
+      "qty": 5403.7915,
+      "pnl": 32.468758,
+      "fees": 1.0133929
+    },
+    {
+      "id": 10,
+      "symbol": "AVAXUSDT",
+      "exitPrice": null,
+      "qty": 142.95477,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 11,
+      "symbol": "AVAXUSDT",
+      "exitPrice": null,
+      "qty": 71.47739,
+      "pnl": -1,
+      "fees": 1
+    },
+    {
+      "id": 12,
+      "symbol": "AVAXUSDT",
+      "exitPrice": null,
+      "qty": 21.443216,
+      "pnl": 20.502304,
+      "fees": 0.30832425
+    },
+    {
+      "id": 13,
+      "symbol": "AVAXUSDT",
+      "exitPrice": null,
+      "qty": 50.034172,
+      "pnl": 99.49885,
+      "fees": 0.7400956
+    },
+    {
+      "id": 14,
+      "symbol": "MYXUSDT",
+      "exitPrice": null,
+      "qty": 799.36053,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 15,
+      "symbol": "MYXUSDT",
+      "exitPrice": null,
+      "qty": 399.68027,
+      "pnl": 30.16259,
+      "fees": 1.01247
+    },
+    {
+      "id": 16,
+      "symbol": "MYXUSDT",
+      "exitPrice": null,
+      "qty": 399.68027,
+      "pnl": 30.16259,
+      "fees": 1.01247
+    },
+    {
+      "id": 17,
+      "symbol": "SKYAIUSDT",
+      "exitPrice": null,
+      "qty": 116631.68,
+      "pnl": null,
+      "fees": 2
+    },
+    {
+      "id": 18,
+      "symbol": "SPACEUSDT",
+      "exitPrice": null,
+      "qty": 837240.44,
+      "pnl": null,
+      "fees": 2
+    }
+  ]
+}
