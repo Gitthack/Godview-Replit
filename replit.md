@@ -72,6 +72,14 @@ Automates strategy deployment for InTeL paper trading based on optimizer results
 ### Price Audit System
 Compares internal cached prices against live Binance API prices in real-time. Displays differences in basis points and flags discrepancies such as `PRICE_MISMATCH`, `OUT_OF_SPREAD`, and `INVALID_PRICE_ZERO`. A safety guard system logs and intervenes if price differences exceed a threshold, using live Binance prices.
 
+### Price Protection Systems
+Three layers of protection against corrupt P&L from invalid prices:
+1. **Last Known Real Prices Cache** (`lastKnownRealPrices`, `lastKnownRealKlines`): When Binance API fails, fallback data uses the last successfully fetched real prices instead of arbitrary defaults.
+2. **Smart Fallback Generator**: Mock data generators prefer cached real data; only generate synthetic prices when absolutely necessary, with clear error logging.
+3. **Price Sanity Checks**: Paper trading engine rejects mark prices that differ from entry price by more than 500%, preventing corrupt P&L calculations from mock data mishaps.
+
+Account reset functionality is available on all paper trading pages (InTeL, Paper Ready, Paper Bi, Short Lab) to clear trade history and start fresh.
+
 ### Build System
 -   **Development**: `tsx` for TypeScript execution with Vite dev server.
 -   **Production**: Custom build script using esbuild for the server and Vite for the client.
