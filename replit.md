@@ -66,6 +66,13 @@ Monitors all paper trading accounts in real-time, providing metrics like Today P
 ### Strategy Optimizer
 Provides walk-forward parameter optimization for LONG and SHORT strategies with SSE streaming for progress updates. It includes configurable options for strategy side, data days, symbols, parameter sets, and walk-forward settings. Position sizing can be based on risk percentage or fixed margin. Trades are recorded, and a scoring formula (`returnPct - 1.5*maxDD + 0.2*log(trades) - 0.8*feesRatio`) ranks strategy performance.
 
+**Diagnostics System:**
+- Data Health panel shows LIVE/FALLBACK data source, Binance base URL, cached prices, and time drift
+- Per-symbol diagnostics tracking: bars count, signal count, skip reasons
+- "Why 0 Trades?" explanation panel when all results have zero trades
+- Signal counting uses sampling (every ~48 bars) to avoid O(n²) complexity
+- Paginated kline fetching (1500 bars/page) with rate limiting for multi-day historical data
+
 ### Auto Deploy Dashboard
 Automates strategy deployment for InTeL paper trading based on optimizer results. It evaluates optimizer winners every 60 seconds (when enabled) and deploys strategies that meet predefined eligibility thresholds (min win rate, min trades, max drawdown, max fees ratio, min score). Includes version tracking and deployment history.
 
