@@ -23,7 +23,7 @@ import {
 import { 
   Settings2, Play, Activity, Target, BarChart3, CheckCircle2, XCircle, Loader2,
   AlertTriangle, Database, Server, Zap, Clock, Shield, TrendingUp, DollarSign,
-  FileCheck, Rocket, FlaskConical
+  FileCheck, Rocket, FlaskConical, ChevronDown, ShieldAlert
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import type { 
@@ -33,8 +33,14 @@ import type {
   PriceMode,
   StrategyPackage,
   ValidationReport,
-  ProCostBreakdown
+  ProCostBreakdown,
+  HardGuardStats
 } from "@shared/schema";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 
 const STAGE_LABELS: Record<string, string> = {
   fetching_symbols: "Stage 0: Fetching Symbols",
@@ -206,6 +212,9 @@ export default function OptimizerPro() {
   const progress = jobState?.progress || 0;
   const stage = jobState?.stage || "pending";
   const results = jobState?.results || streamedResults;
+  const flaggedResults = jobState?.flaggedResults || [];
+  const hardGuardStats = jobState?.hardGuardStats;
+  const [showFlagged, setShowFlagged] = useState(false);
 
   const openResultDetail = (result: OptimizerProResult) => {
     setSelectedResult(result);
@@ -698,6 +707,94 @@ export default function OptimizerPro() {
         </Card>
       )}
 
+      {/* Hard Guard Stats Summary */}
+      {hardGuardStats && (
+        <div className="mt-4 flex items-center gap-4 text-sm">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 text-green-500" />
+            <span>{hardGuardStats.okCount} passed</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 text-yellow-500" />
+            <span>{hardGuardStats.flaggedCount} flagged</span>
+          </div>
+        </div>
+      )}
+
+      {/* Flagged Results Section */}
+      {flaggedResults.length > 0 && (
+        <Collapsible open={showFlagged} onOpenChange={setShowFlagged} className="mt-4">
+          <Card>
+            <CollapsibleTrigger asChild>
+              <CardHeader className="pb-2 cursor-pointer hover-elevate">
+                <CardTitle className="text-sm flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-yellow-500" />
+                  Flagged Results ({flaggedResults.length})
+                  <ChevronDown className={`h-4 w-4 ml-auto transition-transform ${showFlagged ? "rotate-180" : ""}`} />
+                </CardTitle>
+              </CardHeader>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <CardContent>
+                <p className="text-xs text-muted-foreground mb-3">
+                  These results were flagged by Hard Guard validation and may be unreliable due to data quality issues or suspicious patterns.
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs" data-testid="table-flagged-results">
+                    <thead>
+                      <tr className="border-b">
+                        <th className="text-left p-2">Rank</th>
+                        <th className="text-right p-2">Score</th>
+                        <th className="text-right p-2">Return%</th>
+                        <th className="text-right p-2">MaxDD%</th>
+                        <th className="text-right p-2">Trades</th>
+                        <th className="text-left p-2">Flag Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {flaggedResults.slice(0, 10).map((result) => (
+                        <tr
+                          key={result.rank}
+                          className="border-b hover:bg-muted/50 cursor-pointer opacity-70"
+                          onClick={() => openResultDetail(result)}
+                          data-testid={`row-flagged-${result.rank}`}
+                        >
+                          <td className="p-2 font-mono">#{result.rank}</td>
+                          <td className="p-2 text-right font-mono">
+                            {result.metrics.score.toFixed(2)}
+                          </td>
+                          <td className={`p-2 text-right font-mono ${result.metrics.netReturnPct >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {result.metrics.netReturnPct.toFixed(2)}%
+                          </td>
+                          <td className="p-2 text-right font-mono text-red-400">
+                            {result.metrics.maxDDPct.toFixed(2)}%
+                          </td>
+                          <td className="p-2 text-right font-mono">
+                            {result.metrics.trades}
+                          </td>
+                          <td className="p-2 text-left">
+                            {result.hardGuard?.ruleViolations.slice(0, 2).map((rule, i) => (
+                              <Badge key={i} variant="outline" className="text-xs mr-1 text-yellow-500 border-yellow-500/30">
+                                {rule}
+                              </Badge>
+                            ))}
+                            {(result.hardGuard?.ruleViolations.length || 0) > 2 && (
+                              <span className="text-muted-foreground text-xs">
+                                +{(result.hardGuard?.ruleViolations.length || 0) - 2} more
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </CollapsibleContent>
+          </Card>
+        </Collapsible>
+      )}
+
       {jobState?.dataQuality && (
         <Card className="mt-4">
           <CardHeader className="pb-2">
@@ -860,6 +957,50 @@ export default function OptimizerPro() {
                   </div>
                 )}
               </div>
+
+              {/* Hard Guard Section */}
+              {selectedResult.hardGuard && (
+                <div>
+                  <h4 className="font-semibold mb-2 flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4" />
+                    Hard Guard Status
+                  </h4>
+                  <div className="p-3 rounded border">
+                    <div className="flex items-center gap-2 mb-2">
+                      {selectedResult.hardGuard.ok ? (
+                        <Badge variant="default" className="text-green-500">
+                          <CheckCircle2 className="h-3 w-3 mr-1" />
+                          PASSED
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-yellow-500 border-yellow-500/30">
+                          <AlertTriangle className="h-3 w-3 mr-1" />
+                          FLAGGED
+                        </Badge>
+                      )}
+                    </div>
+                    {selectedResult.hardGuard.ruleViolations.length > 0 && (
+                      <div className="space-y-1">
+                        {selectedResult.hardGuard.ruleViolations.map((rule, i) => (
+                          <div key={i} className="text-xs text-yellow-500 flex items-center gap-1">
+                            <XCircle className="h-3 w-3" />
+                            {rule}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {selectedResult.hardGuard.reasons.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {selectedResult.hardGuard.reasons.map((reason, i) => (
+                          <div key={i} className="text-xs text-muted-foreground">
+                            {reason}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <h4 className="font-semibold mb-2 flex items-center gap-2">
