@@ -12,6 +12,7 @@ import ShortLab from "@/pages/short-lab";
 import Daily from "@/pages/daily";
 import Optimizer from "@/pages/optimizer";
 import AutoDeploy from "@/pages/autodeploy";
+import Audit from "@/pages/audit";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -25,6 +26,7 @@ function Router() {
       <Route path="/daily" component={Daily} />
       <Route path="/optimizer" component={Optimizer} />
       <Route path="/autodeploy" component={AutoDeploy} />
+      <Route path="/audit" component={Audit} />
       <Route component={NotFound} />
     </Switch>
   );

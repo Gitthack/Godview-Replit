@@ -1,7 +1,29 @@
+// Environment: "live" (default) or "testnet"
+const BINANCE_ENV = (process.env.BINANCE_ENV || "live").toLowerCase();
+
+// Determine base URL based on environment
+function getBinanceBaseUrl(): string {
+  if (process.env.BINANCE_BASE_URL) {
+    return process.env.BINANCE_BASE_URL;
+  }
+  
+  if (BINANCE_ENV === "testnet") {
+    console.log("[CONFIG] Using Binance TESTNET (testnet.binancefuture.com)");
+    return "https://testnet.binancefuture.com";
+  }
+  
+  console.log("[CONFIG] Using Binance LIVE (fapi.binance.com)");
+  return "https://fapi.binance.com";
+}
+
+export const binanceEnv = BINANCE_ENV as "live" | "testnet";
+export const binanceBaseUrl = getBinanceBaseUrl();
+
 export const config = {
   binance: {
-    baseUrl: process.env.BINANCE_BASE_URL || "https://testnet.binancefuture.com",
+    baseUrl: binanceBaseUrl,
     apiKey: process.env.BINANCE_API_KEY || "",
+    env: binanceEnv,
   },
   
   interval: "30m",
@@ -78,5 +100,14 @@ export const config = {
       nextTouchWindowBars: 12,
       minQty: 0.0001,
     },
+  },
+  
+  audit: {
+    priceGuardEnabled: true,
+    maxPriceDiffBps: 50,
+    maxMarkDiffBps: 30,
+    maxLastDiffBps: 50,
+    stalePriceMs: 30000,
+    logFilePath: "data/audit_log.jsonl",
   },
 };

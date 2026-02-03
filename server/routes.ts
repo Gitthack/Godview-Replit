@@ -20,6 +20,13 @@ import {
   updateThresholds,
   getIntelRuntime
 } from "./autodeploy";
+import {
+  getAuditSymbols,
+  auditPrices,
+  getDiscrepancies,
+  getEnvironmentInfo,
+  getGuardHitCount,
+} from "./audit";
 
 let markPriceInterval: ReturnType<typeof setInterval> | null = null;
 let signalProcessInterval: ReturnType<typeof setInterval> | null = null;
@@ -948,6 +955,69 @@ export async function registerRoutes(
     } catch (error: any) {
       console.error("Error getting runtime params:", error);
       res.status(500).json({ error: error.message || "Failed to get runtime" });
+    }
+  });
+
+  // ========== AUDIT ROUTES ==========
+  
+  app.get("/api/audit/env", async (req, res) => {
+    try {
+      const env = getEnvironmentInfo();
+      res.json(env);
+    } catch (error: any) {
+      console.error("Error getting env info:", error);
+      res.status(500).json({ error: error.message || "Failed to get env" });
+    }
+  });
+
+  app.get("/api/audit/symbols", async (req, res) => {
+    try {
+      const symbols = await getAuditSymbols();
+      res.json({ symbols });
+    } catch (error: any) {
+      console.error("Error getting audit symbols:", error);
+      res.status(500).json({ error: error.message || "Failed to get symbols" });
+    }
+  });
+
+  app.get("/api/audit/prices", async (req, res) => {
+    try {
+      const symbolsParam = req.query.symbols as string;
+      let symbols: string[];
+      
+      if (symbolsParam) {
+        symbols = symbolsParam.split(",").map(s => s.trim().toUpperCase());
+      } else {
+        symbols = await getAuditSymbols();
+      }
+      
+      const audit = await auditPrices(symbols);
+      res.json(audit);
+    } catch (error: any) {
+      console.error("Error auditing prices:", error);
+      res.status(500).json({ error: error.message || "Failed to audit prices" });
+    }
+  });
+
+  app.get("/api/audit/discrepancies", async (req, res) => {
+    try {
+      const discrepancies = await getDiscrepancies();
+      res.json(discrepancies);
+    } catch (error: any) {
+      console.error("Error getting discrepancies:", error);
+      res.status(500).json({ error: error.message || "Failed to get discrepancies" });
+    }
+  });
+
+  app.get("/api/audit/guard-stats", async (req, res) => {
+    try {
+      res.json({
+        guardHitCount: getGuardHitCount(),
+        priceGuardEnabled: true,
+      });
+    } catch (error: any) {
+      console.error("Error getting guard stats:", error);
+      res.status(500).json({ error: error.message || "Failed to get stats" });
     }
   });
 

@@ -1,0 +1,124 @@
+你是资深后端/量化工程师。我的 Replit 项目里 paper trading 的 P&L 异常偏高，我怀疑“永续合约价格取错/展示错/用错字段”，例如把现货价当合约价、把 testnet 价当 live、把指数价/标记价/最新成交价混用，或 symbol 映射错误。请你帮我在不改策略逻辑的前提下，新增一套“价格审计与对照系统”，强制对齐 Binance USDT-M Perpetual 的 LIVE API，并能定位到底是哪一步价格错了。
+
+必须做到：检查所有 perpetual 的价格是否正确，并跟随 Binance LIVE API（fapi.binance.com）。最终我能在一个新页面看到：我系统显示/使用的价格 vs Binance LIVE 的 last/mark/index/bid/ask 的对照、差异百分比、以及异常告警；并且在 paper 引擎里增加安全护栏：当价格异常时不允许用错价去计算 P&L（至少要记录并报警）。
+
+========================
+A) 关键约束（必须遵守）
+========================
+1) 不改任何策略规则（入场/出场/信号判定不动）。
+2) 允许改“价格数据层/取价函数/缓存层”来修正错误，但必须保留兼容性。
+3) 所有价格统一从 Binance USDT-M Perpetual LIVE 取（默认 baseUrl 固定 https://fapi.binance.com），除非我明确切换 testnet。
+4) 必须明确区分并展示：lastPrice / markPrice / indexPrice / bid / ask，并在代码里注明 paper P&L 使用的是哪一个（建议 markPrice 估值，entry/exit 用 last 或 bid/ask 你自行统一，但必须解释并保持一致）。
+
+========================
+B) 先做“快速定位”：检查我是不是连到了 testnet
+========================
+当前 config 里：
+baseUrl: process.env.BINANCE_BASE_URL || "https://testnet.binancefuture.com"
+这会导致默认走 testnet。请你实现：
+- 新增 env：BINANCE_ENV=live|testnet（默认 live）
+- live -> https://fapi.binance.com
+- testnet -> https://testnet.binancefuture.com
+并在日志与 UI 顶部显示当前环境：LIVE / TESTNET（非常醒目）
+如果我的项目现在是 testnet，就解释为什么会导致价格/PnL 偏离，并建议切到 live。
+
+========================
+C) 新增价格审计 API（必须）
+========================
+新增后端路由 /api/audit/* ，用于对照价格并输出诊断：
+
+1) GET /api/audit/symbols
+- 返回你系统当前监控/展示的 symbols 列表（例如 top movers 列表或 watchlist）
+
+2) GET /api/audit/prices?symbols=BTCUSDT,ETHUSDT
+对每个 symbol 同时拉取并返回（全部来自 Binance LIVE）：
+- lastPrice：GET /fapi/v1/ticker/price?symbol=...
+- markPrice + indexPrice + nextFundingTime + lastFundingRate：
+  GET /fapi/v1/premiumIndex?symbol=...
+- bid/ask：GET /fapi/v1/ticker/bookTicker?symbol=...
+- 24h：GET /fapi/v1/ticker/24hr?symbol=...（用于校验 24h 变动）
+并返回我系统内部正在使用/展示的价格字段（你需要从现有代码里找到，比如 cached mark / last / kline close）：
+- internalLast / internalMark / internalIndex（如果我只有一个 internalPrice 也要标注来源）
+最终响应结构必须包含：
+{
+  env: "live"|"testnet",
+  ts,
+  rows: [
+    {
+      symbol,
+      internal: { last, mark, index, source, ts },
+      binance: { last, mark, index, bid, ask, fundingRate, nextFundingTime, ts },
+      diffBps: { last, mark, index },
+      sanity: { ok, flags: [...] }
+    }
+  ]
+}
+
+3) GET /api/audit/discrepancies
+- 扫描当前 top list（例如 topLimit=50）全部 symbol
+- 只返回“异常”的 rows
+异常规则（你可以调，但默认要有）：
+- internalLast 与 binanceLast 差异 > 30 bps（0.30%） -> PRICE_MISMATCH_LAST
+- internalMark 与 binanceMark 差异 > 20 bps -> PRICE_MISMATCH_MARK
+- internalPrice 不在 [bid, ask] 附近（允许少量滑移） -> OUT_OF_SPREAD
+- internal 价格为 0、NaN、极端跳变（相对上一笔 > 5% 且 binance 未同步） -> INVALID_OR_JUMP
+- symbol 在 exchangeInfo 不存在或非 PERPETUAL -> SYMBOL_INVALID
+
+========================
+D) 新增一个前端审计页面（必须）
+========================
+新增页面：
+- /public/audit.html
+- /public/audit.js
+导航加入口：Price Audit
+
+页面功能：
+1) 顶部显示当前环境：LIVE/TESTNET + 当前 baseUrl
+2) 自动加载 top movers 的 symbols（或从 /api/audit/symbols 取）
+3) 表格显示每个 symbol 的：
+- internal last/mark/index（含来源与更新时间）
+- binance last/mark/index/bid/ask
+- diff（bps/%）
+- flags（红黄绿）
+4) 支持搜索 symbol
+5) 一键只看异常（toggle）
+6) 每 5 秒刷新（可暂停）
+
+========================
+E) 修正取价：确保 paper P&L 与 UI 都跟随 Binance LIVE
+========================
+你需要找出我项目里所有取价入口（至少包括）：
+- Top 24h 列表使用的 last / 24h change
+- Kline 弹窗图使用的 klines close
+- paper engine 的 entry/exit price
+- paper engine 的 uPnL 估值 price（建议 markPrice）
+- 缓存层：cacheTTLMarkPriceMs、cacheTTLKlineMs 等
+
+要求：
+1) 所有 perpetual 价格从 fapi（USDT-M）取，不允许混用 spot 的 api（api.binance.com）。
+2) 统一 symbol：确保是 USDT-M PERPETUAL（exchangeInfo 里 contractType="PERPETUAL" 且 quoteAsset="USDT"）。
+3) 缓存必须携带 timestamp，并在 UI 显示“数据延迟”（now - ts）。
+4) 如果 Binance API 返回错误或 rate limit，必须保留上一次值但标红“stale”。
+
+========================
+F) 加“安全护栏”：防止错价导致 P&L 爆炸（必须）
+========================
+在 paper engine 的 P&L 计算入口（不改变策略）增加校验：
+- 如果用于估值的 price（mark 或 last）与 Binance LIVE 的对应价差异超过阈值（例如 50 bps）
+  -> 不更新该 tick 的 P&L（或使用 binance 值覆盖 internal 值）
+  -> 写入 audit log：PRICE_GUARD_TRIGGERED，包含 symbol、internal、binance、diff
+- 如果 internal price 为 NaN/0 -> 直接 reject
+- 记录 guard 命中次数，并在 /audit.html 显示
+
+新增一个轻量日志文件：
+- /data/audit_log.jsonl（每行一条 JSON，便于排查）
+
+========================
+G) 输出与交付（必须）
+========================
+- 输出所有新增/修改文件的完整内容（不是片段），保证 npm start 可运行
+- 明确说明 paper P&L 使用哪个价（mark/last）以及原因
+- 在 README 加一段：如何切换 live/testnet（BINANCE_ENV），以及如何用 /audit.html 排查错价
+- 绝对不要接真实下单，全部模拟
+
+现在开始实现并输出全部相关文件。
