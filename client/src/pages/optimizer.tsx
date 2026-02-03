@@ -6,18 +6,33 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { StatCard } from "@/components/ui/stat-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageContainer } from "@/components/ui/page-container";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { 
-  Settings2, Play, RefreshCw, TrendingUp, TrendingDown, 
-  Activity, Target, BarChart3, CheckCircle2, XCircle, Loader2
+  Settings2, Play, Activity, Target, BarChart3, CheckCircle2, XCircle, Loader2,
+  AlertTriangle, Database, Server
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import type { OptimizerJobState, OptimizerResult, LongParams, ShortParams, PositionSizingMode } from "@shared/schema";
+import type { OptimizerJobState, OptimizerResult, PositionSizingMode, OptimizerDiagnostics } from "@shared/schema";
+
+interface DataHealthInfo {
+  baseUrl: string;
+  useFallbackData: boolean;
+  dataSource: "LIVE" | "FALLBACK";
+  lastKnownPricesCount: number;
+  timeDriftMs: number;
+  status: string;
+  priceChecks: Array<{
+    symbol: string;
+    lastPrice: number | null;
+    markPrice: number | null;
+    diffLastVsMark: number | null;
+    status: "OK" | "WARN" | "ERROR";
+  }>;
+}
 
 const STAGE_LABELS: Record<string, string> = {
   fetching_symbols: "Fetching Symbols",
@@ -60,6 +75,11 @@ export default function Optimizer() {
     },
     enabled: !!activeJobId,
     refetchInterval: activeJobId ? 2000 : false,
+  });
+
+  const { data: healthData } = useQuery<DataHealthInfo>({
+    queryKey: ["/api/health/binance"],
+    refetchInterval: 30000,
   });
 
   useEffect(() => {
@@ -156,6 +176,49 @@ export default function Optimizer() {
         subtitle="Walk-forward parameter optimization for LONG and SHORT strategies"
         badge={{ text: side, variant: side === "LONG" ? "default" : "danger" }}
       />
+
+      {/* Data Health Panel */}
+      <Card className="mb-6">
+        <CardHeader className="py-3">
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Server className="h-4 w-4 text-blue-400" />
+            Data Health
+            {healthData?.useFallbackData ? (
+              <Badge variant="destructive" className="ml-2">FALLBACK MODE</Badge>
+            ) : (
+              <Badge variant="default" className="ml-2 bg-emerald-600">LIVE</Badge>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="py-2">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+            <div>
+              <p className="text-muted-foreground text-xs">Source</p>
+              <p className="font-mono">{healthData?.baseUrl?.replace("https://", "") || "..."}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground text-xs">Time Drift</p>
+              <p className="font-mono">{healthData?.timeDriftMs ? `${healthData.timeDriftMs}ms` : "N/A"}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground text-xs">Cached Prices</p>
+              <p className="font-mono">{healthData?.lastKnownPricesCount ?? 0}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground text-xs">Status</p>
+              <p className={`font-mono ${healthData?.useFallbackData ? "text-red-400" : "text-emerald-400"}`}>
+                {healthData?.status || "Unknown"}
+              </p>
+            </div>
+          </div>
+          {healthData?.useFallbackData && (
+            <div className="mt-3 p-2 rounded bg-destructive/10 text-destructive text-xs flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4" />
+              <span>Binance API geo-blocked. Using fallback data - optimization results may be unreliable.</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-1">
@@ -418,6 +481,72 @@ export default function Optimizer() {
         </Card>
       </div>
 
+      {/* Why 0 Trades Panel - shows when all results have 0 trades */}
+      {isComplete && results.length > 0 && results.every(r => (r.metrics?.trades ?? 0) === 0) && (
+        <Card className="mt-6 border-destructive/50">
+          <CardHeader className="py-3">
+            <CardTitle className="text-sm flex items-center gap-2 text-destructive">
+              <AlertTriangle className="h-4 w-4" />
+              Why 0 Trades?
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="py-2">
+            <div className="text-sm space-y-2">
+              {jobState?.diagnostics && (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <p className="text-muted-foreground text-xs">Data Source</p>
+                      <p className={`font-mono ${jobState.diagnostics.dataSource === "FALLBACK" ? "text-red-400" : "text-emerald-400"}`}>
+                        {jobState.diagnostics.dataSource}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground text-xs">Symbols Loaded</p>
+                      <p className="font-mono">{jobState.diagnostics.symbolsWithBars}/{jobState.diagnostics.totalSymbols}</p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground text-xs">Total Bars</p>
+                      <p className="font-mono">{jobState.diagnostics.totalBars.toLocaleString()}</p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground text-xs">Signals Found</p>
+                      <p className={`font-mono ${jobState.diagnostics.totalSignals === 0 ? "text-red-400" : "text-yellow-400"}`}>
+                        {jobState.diagnostics.totalSignals}
+                      </p>
+                    </div>
+                  </div>
+                  {Object.keys(jobState.diagnostics.reasonSummary).length > 0 && (
+                    <div className="mt-3">
+                      <p className="text-xs text-muted-foreground mb-1">Skip Reasons:</p>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(jobState.diagnostics.reasonSummary).map(([reason, count]) => (
+                          <Badge key={reason} variant="secondary" className="text-xs">
+                            {reason}: {count as number}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="mt-3 p-2 rounded bg-muted text-xs text-muted-foreground">
+                    <strong>Diagnosis:</strong>{" "}
+                    {jobState.diagnostics.dataSource === "FALLBACK" 
+                      ? "Using fallback data due to geo-restriction. Mock data doesn't generate realistic trading signals. Try from a different network or VPN."
+                      : jobState.diagnostics.totalSignals === 0
+                      ? "No GREEN/YELLOW signals found in data. Market conditions may be unfavorable or data period too short."
+                      : "Signals exist but entry filters are too strict. Consider loosening RSI/distance thresholds or increasing data days."
+                    }
+                  </div>
+                </>
+              )}
+              {!jobState?.diagnostics && (
+                <p className="text-muted-foreground">No diagnostic data available. This may indicate a data fetching issue.</p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {results.length > 0 && (
         <Card className="mt-6">
           <CardHeader>
@@ -438,6 +567,7 @@ export default function Optimizer() {
                     <th className="text-right py-2 px-3 font-medium">Win Rate</th>
                     <th className="text-right py-2 px-3 font-medium">PF</th>
                     <th className="text-right py-2 px-3 font-medium">Score</th>
+                    <th className="text-left py-2 px-3 font-medium">Diagnostics</th>
                     <th className="text-center py-2 px-3 font-medium">Actions</th>
                   </tr>
                 </thead>
@@ -459,7 +589,7 @@ function ResultRow({ result, side }: { result: OptimizerResult; side: "LONG" | "
   const { toast } = useToast();
   const [adopted, setAdopted] = useState(false);
   const [adopting, setAdopting] = useState(false);
-  const { metrics, rank, params } = result;
+  const { metrics, rank, params, diagnostics } = result;
   const returnPct = metrics?.returnPct ?? 0;
   const maxDD = metrics?.maxDDPct ?? 0;
   const trades = metrics?.trades ?? 0;
@@ -517,6 +647,11 @@ function ResultRow({ result, side }: { result: OptimizerResult; side: "LONG" | "
       </td>
       <td className="py-2 px-3 text-right font-mono text-yellow-400">
         {score.toFixed(2)}
+      </td>
+      <td className="py-2 px-3 text-left">
+        <span className="text-xs text-muted-foreground font-mono">
+          {diagnostics || "-"}
+        </span>
       </td>
       <td className="py-2 px-3 text-center">
         <Button 

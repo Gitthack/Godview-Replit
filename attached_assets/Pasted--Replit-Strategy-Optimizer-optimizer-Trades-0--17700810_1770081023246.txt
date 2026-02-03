@@ -1,0 +1,82 @@
+你是资深全栈工程师。请在我现有的 Replit 项目里修复 Strategy Optimizer（/optimizer）“跑完但 Trades=0”的问题，并加入数据校验与可视化诊断。注意：不要改变其他页面的策略逻辑与 UI 风格（字体、配色、布局保持一致），只增强 optimizer 的数据层与诊断能力。所有交易仍为模拟，不触发真实下单。
+
+背景现象：
+- /optimizer 页面显示 Progress=Complete(100%)，但榜单里 Rank #1~#10 全部 Trades=0，WinRate=0%，Return=0%
+- 怀疑原因：Binance 数据源不一致、testnet 历史数据不足、K线分页/限频导致空数据、错误被吞、或策略过滤太严导致无 entry
+
+目标：
+A) 强制数据源对齐 Binance USDT-M Perpetual Live API（默认 baseUrl=https://fapi.binance.com），但保留可选 testnet（通过环境变量 BINANCE_BASE_URL 覆盖）
+B) Optimizer 运行时必须输出“为什么 Trades=0”的可解释原因（至少到每个 symbol 粒度）
+C) 加入价格一致性检查：perpetual 的 lastPrice/markPrice/最新1mK线close 之间差异异常要报警
+D) 任何 API 报错不能静默吞掉，必须记录到 optimizer 结果里并在 UI 显示
+E) 优化 K 线拉取：支持按天数 dataDays 回拉 30m K 线，正确分页（Binance 单次最多 1500 根）并做限频；拿不到足够 bars 的 symbol 直接标注 SKIPPED 原因
+F) 最终：optimizer 结果表除了 Return/MaxDD/Trades/WinRate 之外，再多一列 “Diagnostics”，展示 bars、signals、skippedReason 或 error
+
+实现细节要求（必须做到）：
+1) 数据层统一：新增 lib/binanceFutures.js（或同等位置）
+- 使用以下 endpoints（都基于 baseUrl）：
+  - GET /fapi/v1/exchangeInfo：只保留 quoteAsset=USDT & contractType=PERPETUAL & status=TRADING 的 symbol
+  - GET /fapi/v2/ticker/24hr：用于 Top K symbols（只取 USDT 永续）
+  - GET /fapi/v1/klines?symbol=XXX&interval=30m&limit=1500&startTime=...：用于历史K线回测（必须分页拉够 dataDays）
+  - GET /fapi/v1/premiumIndex?symbol=XXX：用于 markPrice 校验（或不带 symbol 拉全量后再筛）
+  - （可选）GET /fapi/v1/time：用于服务器时间差校验
+- 统一写一个 safeFetch(url)：
+  - 打印 status、body（截断）到服务器日志
+  - 返回结构 { ok, data, error, status }
+  - 对 429/418 做指数退避重试（最多 4 次）
+- 做一个限频队列（例如每秒最多 5 个 K线请求，和现有 config.klineFetchRateLimitPerSecond 对齐）
+
+2) K线分页拉取（关键）
+- 写 fetchKlinesPaged(symbol, interval, dataDays):
+  - 计算 startTime = now - dataDays*24h
+  - 循环分页请求，每次 limit=1500
+  - 下一页 startTime = lastOpenTime + intervalMs
+  - 直到超过 now 或拿不到新数据
+  - 最终 bars 必须按 openTime 升序去重
+- 返回 { bars, barsCount, firstTime, lastTime }
+
+3) Optimizer 回测/优化执行过程可诊断
+- 在 optimizer 的后端运行函数里（不管你现在是 /api/optimize 还是别的）：
+  - 对每个 symbol 记录：
+    - barsCount（必须显示）
+    - signalCount（READY/ENTRY 等触发次数，至少 READY 数）
+    - tradeCount
+    - skippedReason（例如 “NO_BARS”、“BARS_TOO_FEW(<200)”、“API_ERROR_429”、“SYMBOL_NOT_PERPETUAL”）
+    - error（保留原始 error message）
+  - 若最终 tradeCount=0：
+    - 必须在结果顶部给出总览原因统计（例如：30 symbols 中 18 个 NO_BARS，10 个 BARS_TOO_FEW，2 个 NO_SIGNALS）
+- 绝不允许出现“Complete 100% 但没有任何原因说明”的情况
+
+4) 价格一致性校验（用来排查你之前 profit insanely high 的根因）
+- 新增一个 /api/health/binance（或 /api/diag/prices）接口，返回：
+  - baseUrl 当前值
+  - serverTime 与本机时间差（ms）
+  - 随机抽样 5 个活跃 USDT 永续 symbol：
+    - lastPrice（来自 24hr ticker）
+    - markPrice（premiumIndex）
+    - klineClose1m（最近一根1m K线 close）
+    - diffLastVsMark、diffLastVsKline（百分比）
+    - 若 diff > 0.5% 标为 WARN（并在 UI 红色提示）
+- Optimizer 页面顶部加一个 Data Health 区块，把这些信息展示出来
+
+5) UI 修改（只改 /optimizer 页面，不动其他页面）
+- 在 /optimizer 页面加：
+  - Data Health（显示 baseUrl、time drift、抽样价格差异、bars 拉取状态）
+  - Results 表增加一列 Diagnostics：
+    - 例：“bars=8640 | signals=12 | trades=4”
+    - 或 “SKIPPED: NO_BARS (check BINANCE_BASE_URL)”
+    - 或 “ERROR: 429 rate limited”
+- 当 Results 全部 Trades=0 时，页面自动展开 “Why 0 Trades?” 面板，展示原因统计（来自后端汇总）
+
+6) 默认配置修正（不影响现有策略，只修数据源默认值）
+- 将默认 BINANCE_BASE_URL 从 testnet 改为 https://fapi.binance.com
+- 仍然支持用户通过环境变量切回 testnet
+- 现有 interval=30m 保持不变
+
+7) 交付标准（你必须自测）
+- 在 console/服务器日志里能看到每个 symbol 的 barsCount 与 skippedReason
+- /api/health/binance 返回的价格差异合理（大多数 <0.2%，无异常暴跳）
+- /optimizer 不再出现“Complete 100% + 全 0 + 无解释”
+- 若策略确实严格导致无交易，也要明确显示 “NO_SIGNALS”，并展示 signalCount=0
+
+请直接给出修改后的关键文件内容（新增/改动），并说明需要添加哪些环境变量（BINANCE_BASE_URL、BINANCE_API_KEY 可选）。如果项目用的是 Express/Node，请按 Node 18+ 实现；如果用 Vite/静态页面，也请提供对应的后端路由文件与前端 fetch 调用方式。不要引入重型框架，保持轻量可运行。

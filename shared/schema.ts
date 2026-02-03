@@ -892,6 +892,29 @@ export interface OptimizerResult {
   params: LongParams | ShortParams;
   metrics: BacktestMetrics;
   windowScores: number[];
+  diagnostics?: string;
+}
+
+export interface SymbolDiagnostics {
+  symbol: string;
+  barsCount: number;
+  signalCount: number;
+  tradeCount: number;
+  skippedReason?: string;
+  error?: string;
+}
+
+export interface OptimizerDiagnostics {
+  symbolStats: SymbolDiagnostics[];
+  totalSymbols: number;
+  symbolsWithBars: number;
+  symbolsSkipped: number;
+  totalBars: number;
+  totalSignals: number;
+  totalTrades: number;
+  dataSource: "LIVE" | "FALLBACK";
+  baseUrl: string;
+  reasonSummary: Record<string, number>;
 }
 
 export interface OptimizerJobRequest {
@@ -926,6 +949,7 @@ export interface OptimizerJobState {
   startedAt: number;
   completedAt?: number;
   error?: string;
+  diagnostics?: OptimizerDiagnostics;
 }
 
 export interface OptimizerWinner {

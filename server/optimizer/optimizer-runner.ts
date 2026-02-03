@@ -8,7 +8,9 @@ import {
   LongParams,
   ShortParams,
   BacktestMetrics,
-  AccountConfig
+  AccountConfig,
+  OptimizerDiagnostics,
+  SymbolDiagnostics
 } from "@shared/schema";
 import { 
   runLongBacktest, 
@@ -18,7 +20,8 @@ import {
   scoreMetrics
 } from "./backtest-engine";
 import type { RawKline } from "../binance";
-import { fetchKlinesForOptimizer, get24hrTickers } from "../binance";
+import { fetchKlinesPagedForOptimizer, get24hrTickers, getDataSourceHealth } from "../binance";
+import { calculateSignal } from "../indicators";
 
 const activeJobs = new Map<string, OptimizerJobState>();
 const sseClients = new Map<string, Response>();
@@ -113,13 +116,100 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
       progress: 5,
     });
 
-    const symbolKlines = await fetchKlinesForOptimizer(symbols, request.days);
+    // Fetch klines with diagnostics
+    const healthInfo = getDataSourceHealth();
+    const symbolDiagnostics: SymbolDiagnostics[] = [];
+    const symbolKlines = new Map<string, RawKline[]>();
+    const reasonCounts: Record<string, number> = {};
+    
+    for (let i = 0; i < symbols.length; i++) {
+      const symbol = symbols[i];
+      const result = await fetchKlinesPagedForOptimizer(symbol, request.days);
+      
+      const diag: SymbolDiagnostics = {
+        symbol,
+        barsCount: result.barsCount,
+        signalCount: 0,
+        tradeCount: 0,
+        skippedReason: result.skippedReason,
+        error: result.error,
+      };
+      
+      if (result.klines.length >= 60) {
+        symbolKlines.set(symbol, result.klines);
+        // Sample signals at intervals to avoid O(n^2) - check every 48 bars (1 day at 30m)
+        let signalCount = 0;
+        const sampleInterval = Math.max(48, Math.floor(result.klines.length / 30)); // Sample ~30 points
+        for (let j = 60; j < result.klines.length; j += sampleInterval) {
+          const klineSlice = result.klines.slice(0, j + 1);
+          const sig = calculateSignal(klineSlice);
+          if (sig.color === "GREEN" || sig.color === "YELLOW") {
+            signalCount++;
+          }
+        }
+        // Extrapolate signal count based on sampling
+        diag.signalCount = Math.floor(signalCount * sampleInterval);
+      } else if (!result.skippedReason) {
+        diag.skippedReason = result.barsCount > 0 
+          ? `BARS_TOO_FEW(${result.barsCount}<60)` 
+          : "NO_BARS";
+      }
+      
+      if (diag.skippedReason) {
+        reasonCounts[diag.skippedReason] = (reasonCounts[diag.skippedReason] || 0) + 1;
+      }
+      
+      symbolDiagnostics.push(diag);
+      
+      // Progress update
+      if ((i + 1) % 5 === 0) {
+        sendProgress(job.jobId, {
+          stage: "fetching_klines" as OptimizerStage,
+          log: `Fetched ${i + 1}/${symbols.length} symbols (${symbolKlines.size} with data)...`,
+          progress: 5 + Math.floor((i / symbols.length) * 10),
+        });
+      }
+    }
+    
+    // Build diagnostics summary
+    const diagnostics: OptimizerDiagnostics = {
+      symbolStats: symbolDiagnostics,
+      totalSymbols: symbols.length,
+      symbolsWithBars: symbolKlines.size,
+      symbolsSkipped: symbols.length - symbolKlines.size,
+      totalBars: symbolDiagnostics.reduce((sum, d) => sum + d.barsCount, 0),
+      totalSignals: symbolDiagnostics.reduce((sum, d) => sum + d.signalCount, 0),
+      totalTrades: 0, // Will be updated after backtest
+      dataSource: healthInfo.useFallbackData ? "FALLBACK" : "LIVE",
+      baseUrl: healthInfo.baseUrl,
+      reasonSummary: reasonCounts,
+    };
+    
+    job.diagnostics = diagnostics;
     
     sendProgress(job.jobId, {
       stage: "running_backtest" as OptimizerStage,
-      log: `Loaded ${symbols.length} symbols with historical data`,
+      log: `Loaded ${symbolKlines.size}/${symbols.length} symbols with historical data (${diagnostics.totalBars} bars, ${diagnostics.totalSignals} signals). Data source: ${diagnostics.dataSource}`,
       progress: 15,
     });
+
+    // Early exit if no symbols have data
+    if (symbolKlines.size === 0) {
+      const reasonSummaryStr = Object.entries(reasonCounts)
+        .map(([reason, count]) => `${reason}: ${count}`)
+        .join(", ");
+      
+      job.status = "completed";
+      job.completedAt = Date.now();
+      job.results = [];
+      
+      sendProgress(job.jobId, {
+        stage: "done" as OptimizerStage,
+        log: `No tradable data available. ${symbols.length} symbols all skipped. Reasons: ${reasonSummaryStr}`,
+        progress: 100,
+      });
+      return;
+    }
 
     const longParamSets = isLong ? generateLongParams(request.numCandidates) : [];
     const shortParamSets = !isLong ? generateShortParams(request.numCandidates) : [];
@@ -130,7 +220,7 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     let dataStartTime = Infinity;
     let dataEndTime = 0;
     const klinesEntries = Array.from(symbolKlines.entries());
-    for (const [_, klines] of klinesEntries) {
+    for (const [, klines] of klinesEntries) {
       if (klines.length > 0) {
         dataStartTime = Math.min(dataStartTime, klines[0].openTime);
         dataEndTime = Math.max(dataEndTime, klines[klines.length - 1].closeTime);
@@ -226,27 +316,44 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
     const topCandidates = aggregatedResults.slice(0, 10);
     const results: OptimizerResult[] = [];
 
+    let totalTradesInResults = 0;
     for (let rank = 0; rank < topCandidates.length; rank++) {
       const candidate = topCandidates[rank];
       const metrics = isLong
         ? runLongBacktest(symbolKlines, candidate.params as LongParams, finalTestStart, dataEndTime, accountConfig)
         : runShortBacktest(symbolKlines, candidate.params as ShortParams, finalTestStart, dataEndTime, accountConfig);
       
+      totalTradesInResults += metrics.trades;
+      
+      // Build diagnostics string for this result
+      const diagStr = metrics.trades > 0
+        ? `bars=${diagnostics.totalBars} | signals=${diagnostics.totalSignals} | trades=${metrics.trades}`
+        : `bars=${diagnostics.totalBars} | signals=${diagnostics.totalSignals} | NO_TRADES (${diagnostics.dataSource === "FALLBACK" ? "fallback data" : "strict filters"})`;
+      
       results.push({
         rank: rank + 1,
         params: candidate.params,
         metrics,
         windowScores: candidate.scores,
+        diagnostics: diagStr,
       });
     }
+
+    // Update total trades in diagnostics
+    diagnostics.totalTrades = totalTradesInResults;
 
     job.results = results;
     job.status = "completed";
     job.completedAt = Date.now();
 
+    // Build completion message with diagnostics
+    const completionLog = totalTradesInResults > 0
+      ? `Optimization complete! ${results.length} strategies, ${totalTradesInResults} total trades across test periods.`
+      : `Optimization complete (0 trades). Data: ${diagnostics.dataSource}, ${diagnostics.totalBars} bars, ${diagnostics.totalSignals} signals. Check data source or loosen entry filters.`;
+
     sendProgress(job.jobId, {
       stage: "done" as OptimizerStage,
-      log: "Optimization complete!",
+      log: completionLog,
       progress: 100,
       partialResults: results,
     });

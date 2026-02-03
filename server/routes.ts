@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh } from "./binance";
+import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh, getDataSourceHealth } from "./binance";
 import { calculateSignal } from "./indicators";
 import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
@@ -1018,6 +1018,99 @@ export async function registerRoutes(
     } catch (error: any) {
       console.error("Error getting guard stats:", error);
       res.status(500).json({ error: error.message || "Failed to get stats" });
+    }
+  });
+
+  // ========== DATA HEALTH / DIAGNOSTICS ROUTES ==========
+  
+  app.get("/api/health/binance", async (req, res) => {
+    try {
+      const health = getDataSourceHealth();
+      const serverTime = Date.now();
+      
+      // Try to fetch server time from Binance
+      let binanceServerTime = 0;
+      let timeDriftMs = 0;
+      
+      try {
+        const timeRes = await fetch(`${health.baseUrl}/fapi/v1/time`);
+        if (timeRes.ok) {
+          const data = await timeRes.json();
+          binanceServerTime = data.serverTime;
+          timeDriftMs = serverTime - binanceServerTime;
+        }
+      } catch (e) {
+        // Ignore - just means API is geo-blocked
+      }
+      
+      // Get sample price comparison if API is accessible
+      const priceChecks: Array<{
+        symbol: string;
+        lastPrice: number | null;
+        markPrice: number | null;
+        klineClose: number | null;
+        diffLastVsMark: number | null;
+        diffLastVsKline: number | null;
+        status: "OK" | "WARN" | "ERROR";
+      }> = [];
+      
+      if (!health.useFallbackData) {
+        try {
+          const tickers = await getTopMovers(5);
+          const markPrices = await getAllMarkPrices();
+          
+          for (const ticker of tickers) {
+            const symbol = ticker.symbol;
+            const lastPrice = parseFloat(ticker.lastPrice);
+            const markPriceStr = markPrices.get(symbol);
+            const markPrice = markPriceStr ? parseFloat(markPriceStr) : null;
+            
+            let klineClose: number | null = null;
+            try {
+              const klines = await getKlines(symbol, "1m", 1);
+              if (klines.length > 0) {
+                klineClose = klines[klines.length - 1].close;
+              }
+            } catch (e) {
+              // Ignore
+            }
+            
+            const diffLastVsMark = markPrice ? ((lastPrice - markPrice) / markPrice) * 100 : null;
+            const diffLastVsKline = klineClose ? ((lastPrice - klineClose) / klineClose) * 100 : null;
+            
+            let status: "OK" | "WARN" | "ERROR" = "OK";
+            if (diffLastVsMark !== null && Math.abs(diffLastVsMark) > 0.5) status = "WARN";
+            if (diffLastVsKline !== null && Math.abs(diffLastVsKline) > 0.5) status = "WARN";
+            
+            priceChecks.push({
+              symbol,
+              lastPrice,
+              markPrice,
+              klineClose,
+              diffLastVsMark,
+              diffLastVsKline,
+              status,
+            });
+          }
+        } catch (e) {
+          // Ignore - fallback mode
+        }
+      }
+      
+      res.json({
+        baseUrl: health.baseUrl,
+        useFallbackData: health.useFallbackData,
+        lastKnownPricesCount: health.lastKnownPricesCount,
+        serverTimeLocal: serverTime,
+        binanceServerTime,
+        timeDriftMs,
+        dataSource: health.useFallbackData ? "FALLBACK" : "LIVE",
+        priceChecks,
+        status: health.useFallbackData ? "FALLBACK_MODE" : "OK",
+      });
+    } catch (error: any) {
+      console.error("Error getting health:", error);
+      res.status(500).json({ error: error.message || "Failed to get health" });
     }
   });
 

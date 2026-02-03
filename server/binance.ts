@@ -536,6 +536,151 @@ export async function get24hrTickers(): Promise<Ticker24h[]> {
   return getTopMovers(100);
 }
 
+// Export data source health info
+export function getDataSourceHealth(): {
+  useFallbackData: boolean;
+  baseUrl: string;
+  lastKnownPricesCount: number;
+} {
+  return {
+    useFallbackData,
+    baseUrl: config.binance.baseUrl,
+    lastKnownPricesCount: lastKnownRealPrices.size,
+  };
+}
+
+// Paginated kline fetching for optimizer with diagnostics
+export interface KlineFetchResult {
+  klines: RawKline[];
+  barsCount: number;
+  error?: string;
+  skippedReason?: string;
+  firstTime?: number;
+  lastTime?: number;
+}
+
+export async function fetchKlinesPagedForOptimizer(
+  symbol: string,
+  days: number
+): Promise<KlineFetchResult> {
+  const now = Date.now();
+  const startTime = now - days * 24 * 60 * 60 * 1000;
+  const barsNeeded = Math.ceil((days * 24 * 60) / 30); // bars per day at 30m
+  
+  if (useFallbackData) {
+    // When using fallback, generate more realistic mock data
+    const mockKlines = generateMockKlines(symbol, Math.min(barsNeeded, 1500));
+    if (mockKlines.length === 0 || (mockKlines[0]?.close === 0)) {
+      return {
+        klines: [],
+        barsCount: 0,
+        skippedReason: "MOCK_DATA_NO_PRICE",
+        error: `No known base price for ${symbol} - cannot generate mock data`,
+      };
+    }
+    return {
+      klines: mockKlines,
+      barsCount: mockKlines.length,
+      firstTime: mockKlines[0]?.openTime,
+      lastTime: mockKlines[mockKlines.length - 1]?.closeTime,
+    };
+  }
+
+  const allKlines: RawKline[] = [];
+  let currentStart = startTime;
+  const maxPages = Math.ceil(barsNeeded / 1500);
+
+  try {
+    for (let page = 0; page < maxPages && currentStart < now; page++) {
+      // Sequential fetching with rate limit queue
+      const raw = await klineQueue.add(async () => {
+        const url = `${config.binance.baseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=1500&startTime=${currentStart}`;
+        return fetchWithRetry<Array<(string | number)[]>>(url);
+      });
+      
+      if (!raw || raw.length === 0) break;
+      
+      for (const k of raw) {
+        const kline: RawKline = {
+          openTime: k[0] as number,
+          open: parseFloat(k[1] as string),
+          high: parseFloat(k[2] as string),
+          low: parseFloat(k[3] as string),
+          close: parseFloat(k[4] as string),
+          volume: parseFloat(k[5] as string),
+          closeTime: k[6] as number,
+        };
+        allKlines.push(kline);
+      }
+      
+      // Next page starts after last bar
+      currentStart = (raw[raw.length - 1][6] as number) + 1;
+    }
+
+    // Deduplicate and sort by openTime
+    const uniqueKlines = Array.from(
+      new Map(allKlines.map(k => [k.openTime, k])).values()
+    ).sort((a, b) => a.openTime - b.openTime);
+
+    if (uniqueKlines.length === 0) {
+      return {
+        klines: [],
+        barsCount: 0,
+        skippedReason: "NO_BARS",
+        error: "API returned no data",
+      };
+    }
+
+    if (uniqueKlines.length < 60) {
+      return {
+        klines: uniqueKlines,
+        barsCount: uniqueKlines.length,
+        skippedReason: `BARS_TOO_FEW(${uniqueKlines.length}<60)`,
+      };
+    }
+
+    // Store for fallback
+    lastKnownRealKlines.set(symbol, uniqueKlines);
+    if (uniqueKlines.length > 0) {
+      lastKnownRealPrices.set(symbol, uniqueKlines[uniqueKlines.length - 1].close);
+    }
+
+    return {
+      klines: uniqueKlines,
+      barsCount: uniqueKlines.length,
+      firstTime: uniqueKlines[0].openTime,
+      lastTime: uniqueKlines[uniqueKlines.length - 1].closeTime,
+    };
+  } catch (err: any) {
+    const errorMsg = err.message || String(err);
+    
+    if (errorMsg.includes("451") || errorMsg.includes("Geo")) {
+      return {
+        klines: [],
+        barsCount: 0,
+        skippedReason: "API_GEO_BLOCKED",
+        error: errorMsg,
+      };
+    }
+    
+    if (errorMsg.includes("429")) {
+      return {
+        klines: [],
+        barsCount: 0,
+        skippedReason: "API_RATE_LIMITED",
+        error: errorMsg,
+      };
+    }
+    
+    return {
+      klines: [],
+      barsCount: 0,
+      skippedReason: "API_ERROR",
+      error: errorMsg,
+    };
+  }
+}
+
 export async function getExecutionPrice(
   symbol: string,
   side: "BUY" | "SELL",
