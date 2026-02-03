@@ -116,58 +116,69 @@ async function runOptimization(job: OptimizerJobState): Promise<void> {
       progress: 5,
     });
 
-    // Fetch klines with diagnostics
+    // Fetch klines with diagnostics - parallel batches for speed
     const symbolDiagnostics: SymbolDiagnostics[] = [];
     const symbolKlines = new Map<string, RawKline[]>();
     const reasonCounts: Record<string, number> = {};
     
-    for (let i = 0; i < symbols.length; i++) {
-      const symbol = symbols[i];
-      const result = await fetchKlinesPagedForOptimizer(symbol, request.days);
+    // Process symbols in parallel batches of 5 for faster fetching
+    const BATCH_SIZE = 5;
+    for (let batchStart = 0; batchStart < symbols.length; batchStart += BATCH_SIZE) {
+      const batch = symbols.slice(batchStart, batchStart + BATCH_SIZE);
       
-      const diag: SymbolDiagnostics = {
-        symbol,
-        barsCount: result.barsCount,
-        signalCount: 0,
-        tradeCount: 0,
-        skippedReason: result.skippedReason,
-        error: result.error,
-      };
+      // Fetch batch in parallel
+      const batchResults = await Promise.all(
+        batch.map(async (symbol) => {
+          const result = await fetchKlinesPagedForOptimizer(symbol, request.days);
+          return { symbol, result };
+        })
+      );
       
-      if (result.klines.length >= 60) {
-        symbolKlines.set(symbol, result.klines);
-        // Sample signals at intervals to avoid O(n^2) - check every 48 bars (1 day at 30m)
-        let signalCount = 0;
-        const sampleInterval = Math.max(48, Math.floor(result.klines.length / 30)); // Sample ~30 points
-        for (let j = 60; j < result.klines.length; j += sampleInterval) {
-          const klineSlice = result.klines.slice(0, j + 1);
-          const sig = calculateSignal(klineSlice);
-          if (sig.color === "GREEN" || sig.color === "YELLOW") {
-            signalCount++;
+      // Process results
+      for (const { symbol, result } of batchResults) {
+        const diag: SymbolDiagnostics = {
+          symbol,
+          barsCount: result.barsCount,
+          signalCount: 0,
+          tradeCount: 0,
+          skippedReason: result.skippedReason,
+          error: result.error,
+        };
+        
+        if (result.klines.length >= 60) {
+          symbolKlines.set(symbol, result.klines);
+          // Sample signals at intervals to avoid O(n^2) - check every 48 bars (1 day at 30m)
+          let signalCount = 0;
+          const sampleInterval = Math.max(48, Math.floor(result.klines.length / 30)); // Sample ~30 points
+          for (let j = 60; j < result.klines.length; j += sampleInterval) {
+            const klineSlice = result.klines.slice(0, j + 1);
+            const sig = calculateSignal(klineSlice);
+            if (sig.color === "GREEN" || sig.color === "YELLOW") {
+              signalCount++;
+            }
           }
+          // Extrapolate signal count based on sampling
+          diag.signalCount = Math.floor(signalCount * sampleInterval);
+        } else if (!result.skippedReason) {
+          diag.skippedReason = result.barsCount > 0 
+            ? `BARS_TOO_FEW(${result.barsCount}<60)` 
+            : "NO_BARS";
         }
-        // Extrapolate signal count based on sampling
-        diag.signalCount = Math.floor(signalCount * sampleInterval);
-      } else if (!result.skippedReason) {
-        diag.skippedReason = result.barsCount > 0 
-          ? `BARS_TOO_FEW(${result.barsCount}<60)` 
-          : "NO_BARS";
+        
+        if (diag.skippedReason) {
+          reasonCounts[diag.skippedReason] = (reasonCounts[diag.skippedReason] || 0) + 1;
+        }
+        
+        symbolDiagnostics.push(diag);
       }
       
-      if (diag.skippedReason) {
-        reasonCounts[diag.skippedReason] = (reasonCounts[diag.skippedReason] || 0) + 1;
-      }
-      
-      symbolDiagnostics.push(diag);
-      
-      // Progress update
-      if ((i + 1) % 5 === 0) {
-        sendProgress(job.jobId, {
-          stage: "fetching_klines" as OptimizerStage,
-          log: `Fetched ${i + 1}/${symbols.length} symbols (${symbolKlines.size} with data)...`,
-          progress: 5 + Math.floor((i / symbols.length) * 10),
-        });
-      }
+      // Progress update after each batch
+      const fetchedCount = Math.min(batchStart + BATCH_SIZE, symbols.length);
+      sendProgress(job.jobId, {
+        stage: "fetching_klines" as OptimizerStage,
+        log: `Fetched ${fetchedCount}/${symbols.length} symbols (${symbolKlines.size} with data)...`,
+        progress: 5 + Math.floor((fetchedCount / symbols.length) * 10),
+      });
     }
     
     // Build diagnostics summary

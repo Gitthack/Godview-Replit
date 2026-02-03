@@ -64,6 +64,7 @@ const markPriceCache = new TTLCache<Map<string, string>>(config.cacheTTLMarkPric
 const orderBookCache = new TTLCache<OrderBook>(5000); // 5 second cache for order book
 
 const klineQueue = new RateLimitQueue(config.klineFetchRateLimitPerSecond);
+const optimizerKlineQueue = new RateLimitQueue(15); // Faster queue for optimizer (testnet is more permissive)
 
 // CRITICAL: Store last known REAL prices to use when API fails
 // This prevents using mock data ($10 default) which corrupts P&L
@@ -579,8 +580,8 @@ export async function fetchKlinesPagedForOptimizer(
 
   try {
     for (let page = 0; page < maxPages && currentStart < now; page++) {
-      // Sequential fetching with rate limit queue - uses testnet
-      const raw = await klineQueue.add(async () => {
+      // Use faster optimizer queue (testnet is more permissive)
+      const raw = await optimizerKlineQueue.add(async () => {
         const url = `${optimizerBaseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=1500&startTime=${currentStart}`;
         return fetchWithRetry<Array<(string | number)[]>>(url);
       });
