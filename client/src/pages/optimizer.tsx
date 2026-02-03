@@ -10,13 +10,24 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageContainer } from "@/components/ui/page-container";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { 
   Settings2, Play, Activity, Target, BarChart3, CheckCircle2, XCircle, Loader2,
-  AlertTriangle, Database, Server
+  AlertTriangle, Database, Server, Zap, Clock
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import type { OptimizerJobState, OptimizerResult, PositionSizingMode, OptimizerDiagnostics } from "@shared/schema";
+
+interface OptimizerStats {
+  cacheHits: number;
+  diskHits: number;
+  apiFetches: number;
+  retries429: number;
+  avgFetchTimeMs: number;
+  totalFetchTimeMs: number;
+  symbolsProcessed: number;
+}
 
 interface DataHealthInfo {
   baseUrl: string;
@@ -47,14 +58,17 @@ export default function Optimizer() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [side, setSide] = useState<"LONG" | "SHORT">("LONG");
+  const [quickMode, setQuickMode] = useState(true);
   const [days, setDays] = useState(60);
-  const [topK, setTopK] = useState(30);
-  const [numCandidates, setNumCandidates] = useState(80);
+  const [topK, setTopK] = useState(15);
+  const [numCandidates, setNumCandidates] = useState(20);
   const [trainDays, setTrainDays] = useState(30);
   const [testDays, setTestDays] = useState(7);
   const [stepDays, setStepDays] = useState(7);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  const [runStats, setRunStats] = useState<OptimizerStats | null>(null);
+  const [streamedResults, setStreamedResults] = useState<OptimizerResult[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
 
   const [initialEquity, setInitialEquity] = useState(1000);
@@ -64,6 +78,19 @@ export default function Optimizer() {
   const [marginPerTrade, setMarginPerTrade] = useState(100);
   const [maxMarginPct, setMaxMarginPct] = useState(90);
   const [maxOpenPositions, setMaxOpenPositions] = useState(1);
+
+  const applyQuickMode = (quick: boolean) => {
+    setQuickMode(quick);
+    if (quick) {
+      setDays(60);
+      setTopK(15);
+      setNumCandidates(20);
+    } else {
+      setDays(180);
+      setTopK(30);
+      setNumCandidates(80);
+    }
+  };
 
   const { data: jobState, refetch: refetchJob } = useQuery<OptimizerJobState | null>({
     queryKey: ["/api/optimizer/status", activeJobId],
@@ -100,6 +127,16 @@ export default function Optimizer() {
           const data = JSON.parse(event.data);
           if (data.log) {
             setLogs(prev => [...prev.slice(-49), data.log]);
+          }
+          if (data.type === "stats" && data.stats) {
+            setRunStats(data.stats as OptimizerStats);
+          }
+          if (data.type === "result" && data.result) {
+            setStreamedResults(prev => {
+              const existing = prev.find(r => r.rank === data.result.rank);
+              if (existing) return prev;
+              return [...prev, data.result].sort((a, b) => a.rank - b.rank);
+            });
           }
           refetchJob();
         } catch (e) {
@@ -146,6 +183,8 @@ export default function Optimizer() {
     onSuccess: (data) => {
       setActiveJobId(data.jobId);
       setLogs([]);
+      setRunStats(null);
+      setStreamedResults([]);
       queryClient.invalidateQueries({ queryKey: ["/api/optimizer/jobs"] });
       toast({
         title: "Optimization Started",
@@ -229,6 +268,23 @@ export default function Optimizer() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="flex items-center justify-between p-3 rounded-md bg-muted/50 border">
+              <div className="flex items-center gap-2">
+                <Zap className={`h-4 w-4 ${quickMode ? "text-yellow-400" : "text-muted-foreground"}`} />
+                <div>
+                  <p className="text-sm font-medium">Quick Mode</p>
+                  <p className="text-xs text-muted-foreground">
+                    {quickMode ? "60d / 15 symbols / 20 candidates" : "Full: 180d / 30 symbols / 80 candidates"}
+                  </p>
+                </div>
+              </div>
+              <Switch
+                checked={quickMode}
+                onCheckedChange={applyQuickMode}
+                data-testid="switch-quick-mode"
+              />
+            </div>
+
             <div className="space-y-2">
               <Label>Strategy Side</Label>
               <Select value={side} onValueChange={(v) => setSide(v as "LONG" | "SHORT")}>
@@ -459,6 +515,37 @@ export default function Optimizer() {
               </div>
               <Progress value={progress} className="h-2" />
             </div>
+
+            {runStats && (
+              <div className="grid grid-cols-4 gap-2 p-2 rounded-md bg-muted/30 border text-xs">
+                <div className="text-center">
+                  <p className="text-muted-foreground">Cache Hit</p>
+                  <p className="font-mono text-emerald-400">{runStats.cacheHits}</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-muted-foreground">Disk Hit</p>
+                  <p className="font-mono text-blue-400">{runStats.diskHits}</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-muted-foreground">API Fetch</p>
+                  <p className="font-mono text-yellow-400">{runStats.apiFetches}</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-muted-foreground">429 Retry</p>
+                  <p className={`font-mono ${runStats.retries429 > 0 ? "text-red-400" : "text-muted-foreground"}`}>
+                    {runStats.retries429}
+                  </p>
+                </div>
+                <div className="text-center col-span-2">
+                  <p className="text-muted-foreground">Avg Fetch Time</p>
+                  <p className="font-mono">{runStats.avgFetchTimeMs}ms</p>
+                </div>
+                <div className="text-center col-span-2">
+                  <p className="text-muted-foreground">Symbols Processed</p>
+                  <p className="font-mono">{runStats.symbolsProcessed}</p>
+                </div>
+              </div>
+            )}
 
             <ScrollArea className="h-48 rounded-md border bg-muted/30 p-3">
               <div className="space-y-1 font-mono text-xs">

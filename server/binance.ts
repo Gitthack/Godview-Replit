@@ -1,9 +1,27 @@
 import { config } from "./config";
 import { TTLCache } from "./cache";
 import { RateLimitQueue } from "./queue";
+import { readKlinesFromDisk, writeKlinesToDisk } from "./disk-cache";
+import { fetchWithTokenBucket } from "./token-bucket";
 
 const TIMEOUT = 8000;
 const MAX_RETRIES = 2;
+
+let pollingPaused = false;
+
+export function pausePolling(): void {
+  pollingPaused = true;
+  console.log("[BINANCE] Polling paused for optimizer");
+}
+
+export function resumePolling(): void {
+  pollingPaused = false;
+  console.log("[BINANCE] Polling resumed");
+}
+
+export function isPollingPaused(): boolean {
+  return pollingPaused;
+}
 
 interface ExchangeInfo {
   symbols: Array<{
@@ -567,26 +585,48 @@ const OPTIMIZER_BINANCE_URL = "https://testnet.binancefuture.com";
 // Cache optimizer klines for 10 minutes to avoid re-fetching
 const optimizerKlineCache = new TTLCache<RawKline[]>(10 * 60 * 1000);
 
+export interface KlineFetchStats {
+  cacheHit: boolean;
+  diskHit: boolean;
+  fetchTimeMs: number;
+}
+
 export async function fetchKlinesPagedForOptimizer(
   symbol: string,
-  days: number
-): Promise<KlineFetchResult> {
+  days: number,
+  diskCacheTTLHours: number = 6
+): Promise<KlineFetchResult & { stats?: KlineFetchStats }> {
+  const startFetch = Date.now();
   const cacheKey = `${symbol}_${days}d`;
-  const cached = optimizerKlineCache.get(cacheKey);
-  if (cached) {
+  
+  // 1. Check memory cache first
+  const memCached = optimizerKlineCache.get(cacheKey);
+  if (memCached) {
     return {
-      klines: cached,
-      barsCount: cached.length,
-      firstTime: cached[0]?.openTime,
-      lastTime: cached[cached.length - 1]?.openTime,
+      klines: memCached,
+      barsCount: memCached.length,
+      firstTime: memCached[0]?.openTime,
+      lastTime: memCached[memCached.length - 1]?.openTime,
+      stats: { cacheHit: true, diskHit: false, fetchTimeMs: Date.now() - startFetch },
+    };
+  }
+  
+  // 2. Check disk cache
+  const diskCached = await readKlinesFromDisk<RawKline>(symbol, "30m", days, diskCacheTTLHours);
+  if (diskCached && diskCached.length >= 60) {
+    optimizerKlineCache.set(cacheKey, diskCached);
+    return {
+      klines: diskCached,
+      barsCount: diskCached.length,
+      firstTime: diskCached[0]?.openTime,
+      lastTime: diskCached[diskCached.length - 1]?.openTime,
+      stats: { cacheHit: false, diskHit: true, fetchTimeMs: Date.now() - startFetch },
     };
   }
 
   const now = Date.now();
   const startTime = now - days * 24 * 60 * 60 * 1000;
-  const barsNeeded = Math.ceil((days * 24 * 60) / 30); // bars per day at 30m
-  
-  // Optimizer always uses testnet to avoid geo-blocking on historical data
+  const barsNeeded = Math.ceil((days * 24 * 60) / 30);
   const optimizerBaseUrl = OPTIMIZER_BINANCE_URL;
 
   const allKlines: RawKline[] = [];
@@ -595,11 +635,8 @@ export async function fetchKlinesPagedForOptimizer(
 
   try {
     for (let page = 0; page < maxPages && currentStart < now; page++) {
-      // Use faster optimizer queue (testnet is more permissive)
-      const raw = await optimizerKlineQueue.add(async () => {
-        const url = `${optimizerBaseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=1500&startTime=${currentStart}`;
-        return fetchWithRetry<Array<(string | number)[]>>(url);
-      });
+      const url = `${optimizerBaseUrl}/fapi/v1/klines?symbol=${symbol}&interval=30m&limit=1500&startTime=${currentStart}`;
+      const raw = await fetchWithTokenBucket<Array<(string | number)[]>>(url);
       
       if (!raw || raw.length === 0) break;
       
@@ -616,11 +653,9 @@ export async function fetchKlinesPagedForOptimizer(
         allKlines.push(kline);
       }
       
-      // Next page starts after last bar
       currentStart = (raw[raw.length - 1][6] as number) + 1;
     }
 
-    // Deduplicate and sort by openTime
     const uniqueKlines = Array.from(
       new Map(allKlines.map(k => [k.openTime, k])).values()
     ).sort((a, b) => a.openTime - b.openTime);
@@ -631,6 +666,7 @@ export async function fetchKlinesPagedForOptimizer(
         barsCount: 0,
         skippedReason: "NO_BARS",
         error: "API returned no data",
+        stats: { cacheHit: false, diskHit: false, fetchTimeMs: Date.now() - startFetch },
       };
     }
 
@@ -639,23 +675,24 @@ export async function fetchKlinesPagedForOptimizer(
         klines: uniqueKlines,
         barsCount: uniqueKlines.length,
         skippedReason: `BARS_TOO_FEW(${uniqueKlines.length}<60)`,
+        stats: { cacheHit: false, diskHit: false, fetchTimeMs: Date.now() - startFetch },
       };
     }
 
-    // Store for fallback and cache
+    // Store to memory, disk, and fallback caches
     lastKnownRealKlines.set(symbol, uniqueKlines);
     if (uniqueKlines.length > 0) {
       lastKnownRealPrices.set(symbol, uniqueKlines[uniqueKlines.length - 1].close);
     }
-    
-    // Cache for 10 minutes to speed up repeated optimizer runs
     optimizerKlineCache.set(cacheKey, uniqueKlines);
+    await writeKlinesToDisk(symbol, "30m", days, uniqueKlines, diskCacheTTLHours);
 
     return {
       klines: uniqueKlines,
       barsCount: uniqueKlines.length,
       firstTime: uniqueKlines[0].openTime,
       lastTime: uniqueKlines[uniqueKlines.length - 1].closeTime,
+      stats: { cacheHit: false, diskHit: false, fetchTimeMs: Date.now() - startFetch },
     };
   } catch (err: any) {
     const errorMsg = err.message || String(err);
