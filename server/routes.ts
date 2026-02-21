@@ -4,8 +4,6 @@ import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh, getDa
 import { calculateSignal } from "./indicators";
 import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
-import { paperReadyEngine } from "./paper-ready";
-import { paperBiEngine } from "./paper-bi";
 import { shortLabEngine } from "./shortlab";
 import { paperSettingsSchema } from "@shared/schema";
 import { startSnapshotRecording, getRecentDays, getDailyState, toggleAutoTrading } from "./daily";
@@ -48,8 +46,7 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   await paperEngine.initialize();
-  await paperReadyEngine.initialize();
-  await paperBiEngine.initialize();
+
   await shortLabEngine.initialize();
   startTopMoversRefresh();
 
@@ -445,111 +442,6 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/paper-ready/state", (_req, res) => {
-    try {
-      const state = paperReadyEngine.getState();
-      res.json(state);
-    } catch (err) {
-      console.error("Error getting paper-ready state:", err);
-      res.status(500).json({ error: "Failed to get paper-ready account state" });
-    }
-  });
-
-  app.post("/api/paper-ready/reset", async (_req, res) => {
-    try {
-      await paperReadyEngine.reset();
-      res.json({ success: true });
-    } catch (err) {
-      console.error("Error resetting paper-ready account:", err);
-      res.status(500).json({ error: "Failed to reset paper-ready account" });
-    }
-  });
-
-  app.post("/api/paper-ready/toggle", async (_req, res) => {
-    try {
-      const isPaused = await paperReadyEngine.togglePause();
-      res.json({ isPaused });
-    } catch (err) {
-      console.error("Error toggling paper-ready trading:", err);
-      res.status(500).json({ error: "Failed to toggle paper-ready trading" });
-    }
-  });
-
-  app.post("/api/paper-ready/close-all", async (_req, res) => {
-    try {
-      const result = await paperReadyEngine.closeAll();
-      res.json({ success: true, closed: result.closed });
-    } catch (err) {
-      console.error("Error closing all paper-ready positions:", err);
-      res.status(500).json({ error: "Failed to close all positions" });
-    }
-  });
-
-  app.post("/api/paper-ready/settings", async (req, res) => {
-    try {
-      const settings = await paperReadyEngine.updateSettings(req.body);
-      res.json({ success: true, settings });
-    } catch (err) {
-      console.error("Error updating paper-ready settings:", err);
-      res.status(500).json({ error: "Failed to update settings" });
-    }
-  });
-
-  app.get("/api/paper-bi/state", (_req, res) => {
-    try {
-      const state = paperBiEngine.getState();
-      res.json(state);
-    } catch (err) {
-      console.error("Error getting paper-bi state:", err);
-      res.status(500).json({ error: "Failed to get state" });
-    }
-  });
-
-  app.post("/api/paper-bi/reset", async (_req, res) => {
-    try {
-      await paperBiEngine.reset();
-      res.json({ success: true });
-    } catch (err) {
-      console.error("Error resetting paper-bi:", err);
-      res.status(500).json({ error: "Failed to reset" });
-    }
-  });
-
-  app.post("/api/paper-bi/toggle", async (_req, res) => {
-    try {
-      const isPaused = paperBiEngine.togglePause();
-      res.json({ success: true, isPaused });
-    } catch (err) {
-      console.error("Error toggling paper-bi:", err);
-      res.status(500).json({ error: "Failed to toggle" });
-    }
-  });
-
-  app.post("/api/paper-bi/close-all", async (_req, res) => {
-    try {
-      const prices = await getAllMarkPrices();
-      const numericPrices = new Map<string, number>();
-      for (const [symbol, priceStr] of Array.from(prices.entries())) {
-        numericPrices.set(symbol, parseFloat(priceStr));
-      }
-      await paperBiEngine.closeAll(numericPrices);
-      res.json({ success: true });
-    } catch (err) {
-      console.error("Error closing all paper-bi positions:", err);
-      res.status(500).json({ error: "Failed to close all positions" });
-    }
-  });
-
-  app.post("/api/paper-bi/settings", async (req, res) => {
-    try {
-      const settings = await paperBiEngine.updateSettings(req.body);
-      res.json({ success: true, settings });
-    } catch (err) {
-      console.error("Error updating paper-bi settings:", err);
-      res.status(500).json({ error: "Failed to update settings" });
-    }
-  });
-
   // ==================== SHORT LAB API ====================
   app.get("/api/shortlab/state", async (req, res) => {
     try {
@@ -650,17 +542,6 @@ export async function registerRoutes(
               klines
             );
 
-            if (signal.color === "GREEN") {
-              const markPriceStr = prices.get(ticker.symbol);
-              const markPrice = markPriceStr ? parseFloat(markPriceStr) : currentPrice;
-              paperReadyEngine.setKlineCache(ticker.symbol, klines);
-              await paperReadyEngine.processSignal(
-                ticker.symbol,
-                signal.color as SignalColor,
-                markPrice,
-                candleTime
-              );
-            }
           }
           
           if (paperEngine.hasPosition(ticker.symbol)) {
@@ -673,20 +554,10 @@ export async function registerRoutes(
       
       await paperEngine.updateMarkPrices(prices);
       
-      const signalColors = new Map<string, SignalColor>();
-      for (const ticker of topMovers) {
-        try {
-          const rawKlines = await getKlines(ticker.symbol);
-          const signal = calculateSignal(rawKlines);
-          signalColors.set(ticker.symbol, signal.color as SignalColor);
-        } catch {}
-      }
       const numericPrices = new Map<string, number>();
       for (const [symbol, priceStr] of Array.from(prices.entries())) {
         numericPrices.set(symbol, parseFloat(priceStr));
       }
-      await paperReadyEngine.updateMarkPrices(numericPrices);
-      await paperReadyEngine.checkExits(numericPrices, signalColors);
 
       for (const ticker of topMovers) {
         try {
@@ -702,14 +573,11 @@ export async function registerRoutes(
           }));
           const markPriceStr = prices.get(ticker.symbol);
           const markPrice = markPriceStr ? parseFloat(markPriceStr) : klines[klines.length - 1]?.close || 0;
-          await paperBiEngine.processSignals(ticker.symbol, klines, markPrice);
           
           shortLabEngine.setKlines(ticker.symbol, klines);
           await shortLabEngine.processSignals(ticker.symbol, klines, markPrice);
         } catch {}
       }
-      await paperBiEngine.updateMarkPrices(numericPrices);
-      await paperBiEngine.checkExits(numericPrices);
       
       await shortLabEngine.updateMarkPrices(numericPrices);
       await shortLabEngine.checkExits(numericPrices);

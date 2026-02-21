@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
-import { TrendingUp, Wallet, Zap, ArrowUpDown, Beaker, BarChart3, Rocket, FlaskConical } from "lucide-react";
+import { TrendingUp, Wallet, Beaker, BarChart3, Rocket, FlaskConical } from "lucide-react";
 
 interface EnvInfo {
   env: "live" | "testnet";
@@ -11,8 +11,6 @@ interface EnvInfo {
 const navItems = [
   { href: "/", id: "watchlist", icon: TrendingUp, label: "Watch", color: "" },
   { href: "/paper", id: "intel", icon: Wallet, label: "InTeL", color: "" },
-  { href: "/paper-ready", id: "ready", icon: Zap, label: "20x", color: "" },
-  { href: "/paper-bi", id: "bi", icon: ArrowUpDown, label: "Bi", color: "" },
   { href: "/short-lab", id: "short", icon: Beaker, label: "Short", color: "text-red-400" },
   { href: "/daily", id: "daily", icon: BarChart3, label: "P&L", color: "text-yellow-400" },
   { href: "/optimizer_pro", id: "optimpro", icon: FlaskConical, label: "Opt", color: "text-emerald-400" },

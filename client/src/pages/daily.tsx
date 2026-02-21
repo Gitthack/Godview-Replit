@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageContainer } from "@/components/ui/page-container";
 import { 
   Activity, TrendingUp, TrendingDown, DollarSign, Percent, 
-  AlertTriangle, Pause, Play, Wallet, Target, ArrowUpDown, 
+  AlertTriangle, Pause, Play, Wallet, Target,
   Beaker, BarChart3, Shield, Zap, Trophy, Skull
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
@@ -18,8 +18,6 @@ import type { DailyState, DailyPosition, Trade } from "@shared/schema";
 
 const ACCOUNTS = [
   { id: "paper", name: "InTeL", icon: Wallet, color: "text-blue-400" },
-  { id: "ready", name: "Paper Ready", icon: Target, color: "text-emerald-400" },
-  { id: "bi", name: "Paper Bi", icon: ArrowUpDown, color: "text-purple-400" },
   { id: "shortlab", name: "Short Lab", icon: Beaker, color: "text-red-400" },
 ];
 

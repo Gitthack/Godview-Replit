@@ -18,7 +18,7 @@ Preferred communication style: Simple, everyday language.
 -   **Charts**: TradingView lightweight-charts (CDN) for candlestick visualization
 -   **Typography**: Inter (sans-serif) and JetBrains Mono (monospace)
 
-The frontend features pages for Watchlist, multiple Paper Trading accounts (InTeL, Paper Ready, Paper Bi, Short Lab), Daily P&L Dashboard, Strategy Optimizer, Strategy Optimizer Pro, Auto Deploy Dashboard, and Price Audit. Common UI components like `PageContainer`, `PageHeader`, and `StatCard` ensure consistency.
+The frontend features pages for Watchlist, Paper Trading accounts (InTeL 5x/$10K, Short Lab 15x/$1K), Daily P&L Dashboard, Strategy Optimizer Pro, Auto Deploy Dashboard, and Price Audit. Common UI components like `PageContainer`, `PageHeader`, and `StatCard` ensure consistency.
 
 ### Backend
 -   **Runtime**: Node.js with Express 5

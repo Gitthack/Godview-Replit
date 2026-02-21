@@ -2,8 +2,6 @@ import { db } from "./db";
 import { equitySnapshots, type InsertEquitySnapshot, type DailyState, type DailyStats, type EquitySnapshot, type DailyPosition, type Trade } from "@shared/schema";
 import { eq, and, gte, lte, desc } from "drizzle-orm";
 import { paperEngine } from "./paper";
-import { paperReadyEngine } from "./paper-ready";
-import { paperBiEngine } from "./paper-bi";
 import { shortLabEngine } from "./shortlab";
 
 const TIMEZONE = "Asia/Kuala_Lumpur";
@@ -55,34 +53,6 @@ async function recordSnapshot(account: string): Promise<void> {
         grossNotional = paperState.positions.reduce((sum, p) => sum + Math.abs(p.notional), 0);
         break;
 
-      case "ready":
-        const readyState = paperReadyEngine.getState();
-        state = {
-          equity: readyState.equity,
-          cash: readyState.cash,
-          unrealizedPnl: readyState.unrealizedPnl,
-          realizedPnl: readyState.realizedPnl,
-          positions: readyState.positions,
-          trades: readyState.trades,
-        };
-        totalFees = readyState.totalFees;
-        grossNotional = readyState.positions.reduce((sum, p) => sum + Math.abs(p.notional), 0);
-        break;
-
-      case "bi":
-        const biState = paperBiEngine.getState();
-        state = {
-          equity: biState.equity,
-          cash: biState.cash,
-          unrealizedPnl: biState.unrealizedPnl,
-          realizedPnl: biState.realizedPnl,
-          positions: biState.positions,
-          trades: biState.trades,
-        };
-        totalFees = biState.totalFees;
-        grossNotional = biState.positions.reduce((sum, p) => sum + Math.abs(p.notional), 0);
-        break;
-
       case "shortlab":
         const shortState = shortLabEngine.getState();
         state = {
@@ -127,16 +97,12 @@ export function startSnapshotRecording(): void {
   snapshotInterval = setInterval(async () => {
     await Promise.all([
       recordSnapshot("paper"),
-      recordSnapshot("ready"),
-      recordSnapshot("bi"),
       recordSnapshot("shortlab"),
     ]);
   }, SNAPSHOT_INTERVAL_MS);
 
   Promise.all([
     recordSnapshot("paper"),
-    recordSnapshot("ready"),
-    recordSnapshot("bi"),
     recordSnapshot("shortlab"),
   ]).catch(err => console.error("[DAILY] Initial snapshot error:", err));
 }
@@ -173,16 +139,6 @@ export async function getDailyState(account: string, dayKey?: string): Promise<D
       engine = paperEngine;
       accountId = "InTeL";
       initialCapital = 10000;
-      break;
-    case "ready":
-      engine = paperReadyEngine;
-      accountId = "Paper Ready";
-      initialCapital = 1000;
-      break;
-    case "bi":
-      engine = paperBiEngine;
-      accountId = "Paper Bi";
-      initialCapital = 1000;
       break;
     case "shortlab":
       engine = shortLabEngine;
@@ -358,12 +314,6 @@ export async function toggleAutoTrading(account: string): Promise<{ autoEnabled:
     case "paper":
       paperEngine.togglePause();
       return { autoEnabled: !paperEngine.getState().isPaused };
-    case "ready":
-      paperReadyEngine.togglePause();
-      return { autoEnabled: !paperReadyEngine.getState().isPaused };
-    case "bi":
-      paperBiEngine.togglePause();
-      return { autoEnabled: !paperBiEngine.getState().isPaused };
     case "shortlab":
       shortLabEngine.toggleAuto();
       return { autoEnabled: shortLabEngine.getState().autoEnabled };
