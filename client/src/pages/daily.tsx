@@ -10,8 +10,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageContainer } from "@/components/ui/page-container";
 import { 
   Activity, TrendingUp, TrendingDown, DollarSign, Percent, 
-  AlertTriangle, Pause, Play, Wallet, Target,
-  Beaker, BarChart3, Shield, Zap, Trophy, Skull
+  AlertTriangle, Pause, Play, Wallet, Target, Copy, Check, ClipboardList,
+  Beaker, BarChart3, Shield, Zap, Trophy, Skull, ChevronDown, ChevronUp
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import type { DailyState, DailyPosition, Trade } from "@shared/schema";
@@ -354,6 +354,8 @@ export default function Daily() {
               )}
             </CardContent>
           </Card>
+
+          <ReviewLog state={state} accountName={ACCOUNTS.find(a => a.id === selectedAccount)?.name || selectedAccount} />
         </div>
       ) : (
         <div className="text-center py-12 text-muted-foreground">
@@ -493,5 +495,121 @@ function TradeRow({ trade }: { trade: Trade }) {
         </span>
       </div>
     </div>
+  );
+}
+
+function generateReviewLog(state: DailyState, accountName: string): string {
+  const t = state.today;
+  const totalPnl = (t.pnlRealized ?? 0) + (t.pnlUnrealized ?? 0);
+  const lines: string[] = [];
+
+  lines.push(`========== ${accountName} | ${state.dayKey} ==========`);
+  lines.push(`Equity: $${t.startEquity.toFixed(2)} -> $${t.endEquity.toFixed(2)}`);
+  lines.push(`P&L: ${totalPnl >= 0 ? "+" : ""}$${totalPnl.toFixed(2)} (${(t.returnPct ?? 0) >= 0 ? "+" : ""}${(t.returnPct ?? 0).toFixed(2)}%)`);
+  lines.push(`  Realized: $${(t.pnlRealized ?? 0).toFixed(2)} | Unrealized: $${(t.pnlUnrealized ?? 0).toFixed(2)}`);
+  lines.push(`Drawdown: -${(t.drawdownNowPct ?? 0).toFixed(2)}% (Max: -${(t.drawdownMaxPct ?? 0).toFixed(2)}%)`);
+  lines.push(`Fees: -$${(t.fees ?? 0).toFixed(2)} (Ratio: ${((t.feesRatio ?? 0) * 100).toFixed(1)}%)`);
+  lines.push("");
+  lines.push(`--- Stats ---`);
+  lines.push(`Trades: ${t.tradesCount ?? 0} | Win Rate: ${((t.winRate ?? 0) * 100).toFixed(1)}%`);
+  lines.push(`PF: ${t.profitFactor == null ? "-" : t.profitFactor === Infinity ? "INF" : t.profitFactor.toFixed(2)} | Avg W: +$${(t.avgWin ?? 0).toFixed(2)} | Avg L: -$${(t.avgLoss ?? 0).toFixed(2)}`);
+  lines.push(`Leverage: ${(t.leverageUsed ?? 0).toFixed(2)}x | Notional: $${(t.grossNotional ?? 0).toFixed(0)} | Consec Loss: ${t.consecutiveLosses ?? 0}`);
+
+  if (t.topWinners.length > 0) {
+    lines.push("");
+    lines.push(`--- Top Winners ---`);
+    t.topWinners.forEach(w => lines.push(`  ${w.symbol.replace("USDT", "")}: +$${w.pnl.toFixed(2)}`));
+  }
+  if (t.topLosers.length > 0) {
+    lines.push("");
+    lines.push(`--- Top Losers ---`);
+    t.topLosers.forEach(w => lines.push(`  ${w.symbol.replace("USDT", "")}: $${w.pnl.toFixed(2)}`));
+  }
+
+  if (state.positions.length > 0) {
+    lines.push("");
+    lines.push(`--- Open Positions (${state.positions.length}) ---`);
+    state.positions.forEach(p => {
+      const pnlStr = p.uPnl >= 0 ? `+$${p.uPnl.toFixed(2)}` : `$${p.uPnl.toFixed(2)}`;
+      lines.push(`  ${p.side} ${p.symbol.replace("USDT", "")} | Entry: $${p.entry.toFixed(4)} | Mark: $${p.mark.toFixed(4)} | Notional: $${p.notional.toFixed(0)} | uPnL: ${pnlStr}`);
+    });
+  }
+
+  if (state.trades.length > 0) {
+    lines.push("");
+    lines.push(`--- Trades (${state.trades.length}) ---`);
+    state.trades.forEach(tr => {
+      const time = new Date(tr.timestamp).toLocaleTimeString();
+      const action = tr.action.replace("_MANUAL", "").replace("_PARTIAL", "");
+      const pnlStr = tr.pnl !== null ? ` | PnL: ${tr.pnl >= 0 ? "+" : ""}$${tr.pnl.toFixed(2)}` : "";
+      const feeStr = tr.fee > 0 ? ` | Fee: $${tr.fee.toFixed(4)}` : "";
+      lines.push(`  [${time}] ${action} ${tr.symbol.replace("USDT", "")} @ $${tr.price.toFixed(4)}${pnlStr}${feeStr}`);
+    });
+  }
+
+  lines.push("");
+  lines.push(`========== END ==========`);
+  return lines.join("\n");
+}
+
+function ReviewLog({ state, accountName }: { state: DailyState; accountName: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const logText = generateReviewLog(state, accountName);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(logText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = logText;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader className="py-3">
+        <div className="flex items-center justify-between">
+          <CardTitle
+            className="text-sm flex items-center gap-2 cursor-pointer select-none"
+            onClick={() => setExpanded(!expanded)}
+            data-testid="button-toggle-review-log"
+          >
+            <ClipboardList className="w-4 h-4 text-blue-400" />
+            Review Log
+            {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </CardTitle>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCopy}
+            className="h-7 px-2 text-xs"
+            data-testid="button-copy-log"
+          >
+            {copied ? (
+              <><Check className="w-3 h-3 mr-1 text-emerald-400" /> Copied</>
+            ) : (
+              <><Copy className="w-3 h-3 mr-1" /> Copy</>
+            )}
+          </Button>
+        </div>
+      </CardHeader>
+      {expanded && (
+        <CardContent>
+          <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/50 p-3 rounded-md overflow-x-auto max-h-[400px] overflow-y-auto select-all" data-testid="text-review-log">
+            {logText}
+          </pre>
+        </CardContent>
+      )}
+    </Card>
   );
 }
