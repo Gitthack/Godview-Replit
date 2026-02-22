@@ -757,6 +757,11 @@ export interface DailyPosition {
   marginUsed: number;
   leverage: number;
   uPnl: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  signalReason?: string;
+  entryMode?: string;
+  regime?: string;
 }
 
 export interface DailyState {

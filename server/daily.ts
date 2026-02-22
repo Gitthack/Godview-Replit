@@ -250,6 +250,11 @@ export async function getDailyState(account: string, dayKey?: string): Promise<D
     marginUsed: p.notional / (p.leverage || 1),
     leverage: p.leverage || 1,
     uPnl: p.unrealizedPnl,
+    stopLoss: p.stopLossPrice ?? p.stopLoss,
+    takeProfit: p.takeProfitPrice ?? p.takeProfit,
+    signalReason: p.signalReason ?? p.reason,
+    entryMode: p.entryMode,
+    regime: p.currentRegime ?? p.regime,
   }));
 
   const equityCurve: EquitySnapshot[] = snapshots.map(s => ({

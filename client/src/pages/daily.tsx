@@ -532,6 +532,16 @@ function generateReviewLog(state: DailyState, accountName: string): string {
     state.positions.forEach(p => {
       const pnlStr = p.uPnl >= 0 ? `+$${p.uPnl.toFixed(2)}` : `$${p.uPnl.toFixed(2)}`;
       lines.push(`  ${p.side} ${p.symbol.replace("USDT", "")} | Entry: $${p.entry.toFixed(4)} | Mark: $${p.mark.toFixed(4)} | Notional: $${p.notional.toFixed(0)} | uPnL: ${pnlStr}`);
+      const details: string[] = [];
+      if (p.signalReason) details.push(`Reason: ${p.signalReason}`);
+      if (p.entryMode) details.push(`Mode: ${p.entryMode}`);
+      if (p.regime) details.push(`Regime: ${p.regime}`);
+      if (details.length > 0) lines.push(`    ${details.join(" | ")}`);
+      const params: string[] = [];
+      if (p.stopLoss) params.push(`SL: $${p.stopLoss.toFixed(4)}`);
+      if (p.takeProfit) params.push(`TP: $${p.takeProfit.toFixed(4)}`);
+      if (p.leverage) params.push(`Lev: ${p.leverage}x`);
+      if (params.length > 0) lines.push(`    ${params.join(" | ")}`);
     });
   }
 
@@ -544,6 +554,9 @@ function generateReviewLog(state: DailyState, accountName: string): string {
       const pnlStr = tr.pnl !== null ? ` | PnL: ${tr.pnl >= 0 ? "+" : ""}$${tr.pnl.toFixed(2)}` : "";
       const feeStr = tr.fee > 0 ? ` | Fee: $${tr.fee.toFixed(4)}` : "";
       lines.push(`  [${time}] ${action} ${tr.symbol.replace("USDT", "")} @ $${tr.price.toFixed(4)}${pnlStr}${feeStr}`);
+      if (tr.reason) {
+        lines.push(`    -> ${tr.reason}`);
+      }
     });
   }
 
