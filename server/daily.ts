@@ -2,6 +2,7 @@ import { db } from "./db";
 import { equitySnapshots, type InsertEquitySnapshot, type DailyState, type DailyStats, type EquitySnapshot, type DailyPosition, type Trade } from "@shared/schema";
 import { eq, and, gte, lte, desc } from "drizzle-orm";
 import { paperEngine } from "./paper";
+import { paperV2Engine } from "./paper-v2";
 import { shortLabEngine } from "./shortlab";
 
 const TIMEZONE = "Asia/Kuala_Lumpur";
@@ -53,6 +54,20 @@ async function recordSnapshot(account: string): Promise<void> {
         grossNotional = paperState.positions.reduce((sum, p) => sum + Math.abs(p.notional), 0);
         break;
 
+      case "paper-v2":
+        const paperV2State = paperV2Engine.getState();
+        state = {
+          equity: paperV2State.equity,
+          cash: paperV2State.cash,
+          unrealizedPnl: paperV2State.unrealizedPnl,
+          realizedPnl: paperV2State.realizedPnl,
+          positions: paperV2State.positions,
+          trades: paperV2State.trades,
+        };
+        totalFees = paperV2State.trades.reduce((sum, t) => sum + t.fee, 0);
+        grossNotional = paperV2State.positions.reduce((sum, p) => sum + Math.abs(p.notional), 0);
+        break;
+
       case "shortlab":
         const shortState = shortLabEngine.getState();
         state = {
@@ -97,12 +112,14 @@ export function startSnapshotRecording(): void {
   snapshotInterval = setInterval(async () => {
     await Promise.all([
       recordSnapshot("paper"),
+      recordSnapshot("paper-v2"),
       recordSnapshot("shortlab"),
     ]);
   }, SNAPSHOT_INTERVAL_MS);
 
   Promise.all([
     recordSnapshot("paper"),
+    recordSnapshot("paper-v2"),
     recordSnapshot("shortlab"),
   ]).catch(err => console.error("[DAILY] Initial snapshot error:", err));
 }
@@ -138,6 +155,11 @@ export async function getDailyState(account: string, dayKey?: string): Promise<D
     case "paper":
       engine = paperEngine;
       accountId = "InTeL";
+      initialCapital = 10000;
+      break;
+    case "paper-v2":
+      engine = paperV2Engine;
+      accountId = "InTeL v2";
       initialCapital = 10000;
       break;
     case "shortlab":
@@ -319,6 +341,9 @@ export async function toggleAutoTrading(account: string): Promise<{ autoEnabled:
     case "paper":
       paperEngine.togglePause();
       return { autoEnabled: !paperEngine.getState().isPaused };
+    case "paper-v2":
+      paperV2Engine.togglePause();
+      return { autoEnabled: !paperV2Engine.getState().isPaused };
     case "shortlab":
       shortLabEngine.toggleAuto();
       return { autoEnabled: shortLabEngine.getState().autoEnabled };

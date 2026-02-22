@@ -18,6 +18,7 @@ import type { DailyState, DailyPosition, Trade } from "@shared/schema";
 
 const ACCOUNTS = [
   { id: "paper", name: "InTeL", icon: Wallet, color: "text-blue-400" },
+  { id: "paper-v2", name: "InTeL v2", icon: Wallet, color: "text-cyan-400" },
   { id: "shortlab", name: "Short Lab", icon: Beaker, color: "text-red-400" },
 ];
 

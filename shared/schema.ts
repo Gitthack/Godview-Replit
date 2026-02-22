@@ -317,6 +317,69 @@ export type SelectPaperTrade = typeof paperTrades.$inferSelect;
 export type SelectPaperPosition = typeof paperPositions.$inferSelect;
 export type SelectPaperAccountState = typeof paperAccountState.$inferSelect;
 
+export const paperV2Trades = pgTable("paper_v2_trades", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
+  symbol: text("symbol").notNull(),
+  action: text("action").notNull(),
+  price: real("price").notNull(),
+  qty: real("qty").notNull(),
+  notional: real("notional").notNull(),
+  fee: real("fee").notNull(),
+  pnl: real("pnl"),
+  reason: text("reason").notNull(),
+  source: text("source").notNull().default("AUTO"),
+});
+
+export const paperV2Positions = pgTable("paper_v2_positions", {
+  id: serial("id").primaryKey(),
+  visibleId: text("visible_id").notNull(),
+  symbol: text("symbol").notNull().unique(),
+  side: text("side").notNull(),
+  entryPrice: real("entry_price").notNull(),
+  markPrice: real("mark_price").notNull(),
+  qty: real("qty").notNull(),
+  qtyRemaining: real("qty_remaining").notNull(),
+  notional: real("notional").notNull(),
+  leverage: integer("leverage").notNull(),
+  unrealizedPnl: real("unrealized_pnl").notNull(),
+  unrealizedPnlPercent: real("unrealized_pnl_percent").notNull(),
+  stopLossPrice: real("stop_loss_price").notNull(),
+  takeProfitPrice: real("take_profit_price").notNull(),
+  openedAt: bigint("opened_at", { mode: "number" }).notNull(),
+  signalReason: text("signal_reason").notNull(),
+  exitPlan: jsonb("exit_plan").notNull(),
+  entryMode: text("entry_mode").notNull().default("PRE_PUMP_CONFIRM"),
+  currentRegime: text("current_regime").notNull().default("PRE_PUMP"),
+  source: text("source").notNull().default("AUTO"),
+  slPct: real("sl_pct"),
+  tpPct: real("tp_pct"),
+});
+
+export const paperV2AccountState = pgTable("paper_v2_account_state", {
+  id: serial("id").primaryKey(),
+  cash: real("cash").notNull(),
+  realizedPnl: real("realized_pnl").notNull(),
+  winningTrades: integer("winning_trades").notNull(),
+  totalClosedTrades: integer("total_closed_trades").notNull(),
+  isPaused: boolean("is_paused").notNull(),
+  tradeCounter: integer("trade_counter").notNull(),
+  manualCash: real("manual_cash").notNull().default(1000),
+  manualRealizedPnl: real("manual_realized_pnl").notNull().default(0),
+});
+
+export const insertPaperV2TradeSchema = createInsertSchema(paperV2Trades).omit({ id: true });
+export const insertPaperV2PositionSchema = createInsertSchema(paperV2Positions).omit({ id: true });
+export const insertPaperV2AccountStateSchema = createInsertSchema(paperV2AccountState).omit({ id: true });
+
+export type InsertPaperV2Trade = z.infer<typeof insertPaperV2TradeSchema>;
+export type InsertPaperV2Position = z.infer<typeof insertPaperV2PositionSchema>;
+export type InsertPaperV2AccountState = z.infer<typeof insertPaperV2AccountStateSchema>;
+export type SelectPaperV2Trade = typeof paperV2Trades.$inferSelect;
+export type SelectPaperV2Position = typeof paperV2Positions.$inferSelect;
+export type SelectPaperV2AccountState = typeof paperV2AccountState.$inferSelect;
+
 export const paperReadyTrades = pgTable("paper_ready_trades", {
   id: serial("id").primaryKey(),
   visibleId: text("visible_id").notNull(),

@@ -11,6 +11,7 @@ interface EnvInfo {
 const navItems = [
   { href: "/", id: "watchlist", icon: TrendingUp, label: "Watch", color: "" },
   { href: "/paper", id: "intel", icon: Wallet, label: "InTeL", color: "" },
+  { href: "/paper-v2", id: "intelv2", icon: Wallet, label: "v2", color: "text-cyan-400" },
   { href: "/short-lab", id: "short", icon: Beaker, label: "Short", color: "text-red-400" },
   { href: "/daily", id: "daily", icon: BarChart3, label: "P&L", color: "text-yellow-400" },
   { href: "/optimizer_pro", id: "optimpro", icon: FlaskConical, label: "Opt", color: "text-emerald-400" },

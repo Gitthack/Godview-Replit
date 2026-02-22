@@ -4,6 +4,7 @@ import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh, getDa
 import { calculateSignal } from "./indicators";
 import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
+import { paperV2Engine } from "./paper-v2";
 import { shortLabEngine } from "./shortlab";
 import { paperSettingsSchema } from "@shared/schema";
 import { startSnapshotRecording, getRecentDays, getDailyState, toggleAutoTrading } from "./daily";
@@ -46,6 +47,7 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   await paperEngine.initialize();
+  await paperV2Engine.initialize();
 
   await shortLabEngine.initialize();
   startTopMoversRefresh();
@@ -53,10 +55,12 @@ export async function registerRoutes(
   markPriceInterval = setInterval(async () => {
     try {
       const symbols = paperEngine.getPositionSymbols();
-      if (symbols.length === 0) return;
+      const symbolsV2 = paperV2Engine.getPositionSymbols();
+      if (symbols.length === 0 && symbolsV2.length === 0) return;
       
       const prices = await getAllMarkPrices();
       await paperEngine.updateMarkPrices(prices);
+      await paperV2Engine.updateMarkPrices(prices);
     } catch (err) {
       console.error("Error updating mark prices:", err);
     }
@@ -442,6 +446,183 @@ export async function registerRoutes(
     }
   });
 
+  // ==================== INTEL V2 API ====================
+  app.get("/api/paper-v2/state", (_req, res) => {
+    try {
+      const state = paperV2Engine.getState();
+      res.json(state);
+    } catch (err) {
+      console.error("Error getting paper-v2 state:", err);
+      res.status(500).json({ error: "Failed to get paper-v2 account state" });
+    }
+  });
+
+  app.get("/api/paper-v2/settings", (_req, res) => {
+    try {
+      const settings = paperV2Engine.getSettings();
+      res.json(settings);
+    } catch (err) {
+      console.error("Error getting paper-v2 settings:", err);
+      res.status(500).json({ error: "Failed to get paper-v2 settings" });
+    }
+  });
+
+  app.post("/api/paper-v2/reset", (_req, res) => {
+    try {
+      paperV2Engine.reset();
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Error resetting paper-v2 account:", err);
+      res.status(500).json({ error: "Failed to reset paper-v2 account" });
+    }
+  });
+
+  app.post("/api/paper-v2/toggle", (_req, res) => {
+    try {
+      const isPaused = paperV2Engine.togglePause();
+      res.json({ isPaused });
+    } catch (err) {
+      console.error("Error toggling paper-v2 trading:", err);
+      res.status(500).json({ error: "Failed to toggle paper-v2 trading" });
+    }
+  });
+
+  app.post("/api/paper-v2/settings", (req, res) => {
+    try {
+      const result = paperSettingsSchema.safeParse(req.body);
+      if (!result.success) {
+        return res.status(400).json({ error: "Invalid settings", details: result.error.flatten() });
+      }
+      paperV2Engine.updateSettings(result.data);
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Error updating paper-v2 settings:", err);
+      res.status(500).json({ error: "Failed to update settings" });
+    }
+  });
+
+  app.post("/api/paper-v2/manual/open", async (req, res) => {
+    try {
+      const { symbol, leverage, inputType, amountUSDT, slPct, tpPct } = req.body;
+      if (!symbol || !leverage || !inputType || !amountUSDT) {
+        return res.status(400).json({ error: "Missing required fields: symbol, leverage, inputType, amountUSDT" });
+      }
+      const prices = await getAllMarkPrices();
+      const markPriceStr = prices.get(symbol);
+      if (!markPriceStr) {
+        return res.status(400).json({ error: `Cannot get mark price for ${symbol}` });
+      }
+      const markPrice = parseFloat(markPriceStr);
+      const result = await paperV2Engine.manualOpen(symbol, leverage, inputType, amountUSDT, markPrice, slPct, tpPct);
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+      res.json({ success: true, position: result.position, trade: result.trade });
+    } catch (err) {
+      console.error("Error opening manual position (v2):", err);
+      res.status(500).json({ error: "Failed to open manual position" });
+    }
+  });
+
+  app.post("/api/paper-v2/manual/add", async (req, res) => {
+    try {
+      const { symbol, inputType, amountUSDT } = req.body;
+      if (!symbol || !inputType || !amountUSDT) {
+        return res.status(400).json({ error: "Missing required fields: symbol, inputType, amountUSDT" });
+      }
+      const prices = await getAllMarkPrices();
+      const markPriceStr = prices.get(symbol);
+      if (!markPriceStr) {
+        return res.status(400).json({ error: `Cannot get mark price for ${symbol}` });
+      }
+      const markPrice = parseFloat(markPriceStr);
+      const result = await paperV2Engine.manualAdd(symbol, inputType, amountUSDT, markPrice);
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+      res.json({ success: true, position: result.position, trade: result.trade });
+    } catch (err) {
+      console.error("Error adding to manual position (v2):", err);
+      res.status(500).json({ error: "Failed to add to manual position" });
+    }
+  });
+
+  app.post("/api/paper-v2/manual/close", async (req, res) => {
+    try {
+      const { symbol, closePct } = req.body;
+      if (!symbol || closePct === undefined) {
+        return res.status(400).json({ error: "Missing required fields: symbol, closePct" });
+      }
+      const prices = await getAllMarkPrices();
+      const markPriceStr = prices.get(symbol);
+      if (!markPriceStr) {
+        return res.status(400).json({ error: `Cannot get mark price for ${symbol}` });
+      }
+      const markPrice = parseFloat(markPriceStr);
+      const result = await paperV2Engine.manualClose(symbol, closePct, markPrice);
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+      res.json({ success: true, position: result.position, trade: result.trade });
+    } catch (err) {
+      console.error("Error closing manual position (v2):", err);
+      res.status(500).json({ error: "Failed to close manual position" });
+    }
+  });
+
+  app.post("/api/paper-v2/manual/close-all", async (req, res) => {
+    try {
+      const pricesStr = await getAllMarkPrices();
+      const prices = new Map<string, number>();
+      const entries = Array.from(pricesStr.entries());
+      for (const [symbol, priceStr] of entries) {
+        prices.set(symbol, parseFloat(priceStr));
+      }
+      const result = await paperV2Engine.manualCloseAll(prices);
+      res.json({ success: true, closedCount: result.closedCount, totalPnl: result.totalPnl });
+    } catch (err) {
+      console.error("Error closing all positions (v2):", err);
+      res.status(500).json({ error: "Failed to close all positions" });
+    }
+  });
+
+  app.get("/api/paper-v2/weekly", async (req, res) => {
+    try {
+      const weekStartStr = req.query.weekStart as string;
+      const weekEndStr = req.query.weekEnd as string;
+      let weekStart: Date;
+      let weekEnd: Date;
+      if (weekStartStr && weekEndStr) {
+        weekStart = new Date(weekStartStr);
+        weekEnd = new Date(weekEndStr);
+        weekEnd.setHours(23, 59, 59, 999);
+      } else {
+        const now = new Date();
+        weekEnd = new Date(now);
+        weekEnd.setDate(now.getDate() - now.getDay());
+        weekEnd.setHours(23, 59, 59, 999);
+        weekStart = new Date(weekEnd);
+        weekStart.setDate(weekEnd.getDate() - 6);
+        weekStart.setHours(0, 0, 0, 0);
+      }
+      const summary = paperV2Engine.getWeeklySummary(weekStart, weekEnd);
+      res.json(summary);
+    } catch (err) {
+      console.error("Error getting weekly summary (v2):", err);
+      res.status(500).json({ error: "Failed to get weekly summary" });
+    }
+  });
+
+  app.get("/api/paper-v2/weeks", (_req, res) => {
+    try {
+      const weeks = paperV2Engine.getAvailableWeeks(12);
+      res.json(weeks);
+    } catch (err) {
+      console.error("Error getting available weeks (v2):", err);
+      res.status(500).json({ error: "Failed to get available weeks" });
+    }
+  });
+
   // ==================== SHORT LAB API ====================
   app.get("/api/shortlab/state", async (req, res) => {
     try {
@@ -542,10 +723,21 @@ export async function registerRoutes(
               klines
             );
 
+            await paperV2Engine.processSignal(
+              ticker.symbol,
+              signal.color,
+              currentPrice,
+              avgAmplitude,
+              candleTime,
+              klines
+            );
           }
           
           if (paperEngine.hasPosition(ticker.symbol)) {
             await paperEngine.updateKlinesAndProcess(ticker.symbol, klines, signal.color);
+          }
+          if (paperV2Engine.hasPosition(ticker.symbol)) {
+            await paperV2Engine.updateKlinesAndProcess(ticker.symbol, klines, signal.color);
           }
         } catch (err) {
           console.error(`Error processing signal for ${ticker.symbol}:`, err);
@@ -553,6 +745,7 @@ export async function registerRoutes(
       }
       
       await paperEngine.updateMarkPrices(prices);
+      await paperV2Engine.updateMarkPrices(prices);
       
       const numericPrices = new Map<string, number>();
       for (const [symbol, priceStr] of Array.from(prices.entries())) {
@@ -589,12 +782,15 @@ export async function registerRoutes(
   positionKlineInterval = setInterval(async () => {
     try {
       const openPositionSymbols = paperEngine.getPositionSymbols();
-      if (openPositionSymbols.length === 0) return;
+      const openPositionSymbolsV2 = paperV2Engine.getPositionSymbols();
+      const allSymbols = Array.from(new Set([...openPositionSymbols, ...openPositionSymbolsV2]));
+      if (allSymbols.length === 0) return;
 
       const prices = await getAllMarkPrices();
       await paperEngine.updateMarkPrices(prices);
+      await paperV2Engine.updateMarkPrices(prices);
 
-      for (const symbol of openPositionSymbols) {
+      for (const symbol of allSymbols) {
         try {
           const rawKlines = await getKlines(symbol);
           
@@ -609,11 +805,21 @@ export async function registerRoutes(
             closeTime: k.closeTime,
           }));
 
-          await paperEngine.updateKlinesAndProcess(symbol, klines, signal.color);
+          if (paperEngine.hasPosition(symbol)) {
+            await paperEngine.updateKlinesAndProcess(symbol, klines, signal.color);
+          }
+          if (paperV2Engine.hasPosition(symbol)) {
+            await paperV2Engine.updateKlinesAndProcess(symbol, klines, signal.color);
+          }
         } catch (err) {
           console.error(`[PAPER] Error fetching klines for ${symbol}, attempting fallback:`, err);
           try {
-            await paperEngine.processExitWithCachedData(symbol);
+            if (paperEngine.hasPosition(symbol)) {
+              await paperEngine.processExitWithCachedData(symbol);
+            }
+            if (paperV2Engine.hasPosition(symbol)) {
+              await paperV2Engine.processExitWithCachedData(symbol);
+            }
           } catch (fallbackErr) {
             console.error(`[PAPER] Fallback also failed for ${symbol}:`, fallbackErr);
           }

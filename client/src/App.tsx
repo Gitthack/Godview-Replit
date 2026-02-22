@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Navigation } from "@/components/navigation";
 import Watchlist from "@/pages/watchlist";
 import PaperAccount from "@/pages/paper-account";
+import PaperAccountV2 from "@/pages/paper-account-v2";
 import ShortLab from "@/pages/short-lab";
 import Daily from "@/pages/daily";
 import OptimizerPro from "@/pages/optimizer-pro";
@@ -17,6 +18,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Watchlist} />
       <Route path="/paper" component={PaperAccount} />
+      <Route path="/paper-v2" component={PaperAccountV2} />
       <Route path="/short-lab" component={ShortLab} />
       <Route path="/daily" component={Daily} />
       <Route path="/optimizer_pro" component={OptimizerPro} />
