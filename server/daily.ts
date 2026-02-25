@@ -419,7 +419,35 @@ export async function getMonthlySummary(account: string, month: string): Promise
 
   const returnPct = startEquity > 0 ? ((endEquity - startEquity) / startEquity) * 100 : 0;
 
-  const dailyBreakdown: { day: string; pnl: number; trades: number; equity: number }[] = [];
+  const dailyBreakdown: {
+    day: string;
+    pnl: number;
+    trades: number;
+    equity: number;
+    startEquity: number;
+    endEquity: number;
+    returnPct: number;
+    fees: number;
+    winRate: number;
+    profitFactor: number;
+    avgWin: number;
+    avgLoss: number;
+    drawdownMaxPct: number;
+    topWinners: { symbol: string; pnl: number }[];
+    topLosers: { symbol: string; pnl: number }[];
+    tradeDetails: {
+      timestamp: number;
+      symbol: string;
+      action: string;
+      price: number;
+      qty: number;
+      notional: number;
+      fee: number;
+      pnl: number | null;
+      reason: string;
+      side?: string;
+    }[];
+  }[] = [];
   const snapshotsByDay = new Map<string, typeof allSnapshots>();
   for (const snap of allSnapshots) {
     const daySnaps = snapshotsByDay.get(snap.dayKey) || [];
@@ -434,17 +462,66 @@ export async function getMonthlySummary(account: string, month: string): Promise
       const { start, end } = getDayBounds(dayKey);
       return t.timestamp >= start && t.timestamp <= end;
     });
-    const dayClosedPnl = dayTrades
-      .filter((t: Trade) => t.action.includes("CLOSE") && t.pnl !== null)
-      .reduce((sum, t) => sum + (t.pnl ?? 0), 0);
+    const dayClosedTrades = dayTrades.filter((t: Trade) => t.action.includes("CLOSE") && t.pnl !== null);
+    const dayClosedPnl = dayClosedTrades.reduce((sum, t) => sum + (t.pnl ?? 0), 0);
+    const dayFees = dayTrades.reduce((sum, t) => sum + t.fee, 0);
+    const dayWins = dayClosedTrades.filter(t => (t.pnl ?? 0) > 0);
+    const dayLosses = dayClosedTrades.filter(t => (t.pnl ?? 0) < 0);
+    const dayTotalWin = dayWins.reduce((s, t) => s + (t.pnl ?? 0), 0);
+    const dayTotalLoss = Math.abs(dayLosses.reduce((s, t) => s + (t.pnl ?? 0), 0));
 
+    const pnlBySymbol = new Map<string, number>();
+    for (const t of dayClosedTrades) {
+      pnlBySymbol.set(t.symbol, (pnlBySymbol.get(t.symbol) || 0) + (t.pnl ?? 0));
+    }
+    const symbolPnls = Array.from(pnlBySymbol.entries()).map(([symbol, pnl]) => ({ symbol, pnl }));
+    const topWinners = symbolPnls.filter(s => s.pnl > 0).sort((a, b) => b.pnl - a.pnl).slice(0, 3);
+    const topLosers = symbolPnls.filter(s => s.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 3);
+
+    let dayStartEquity = 0;
+    let dayEndEquity = 0;
+    let dayMaxDD = 0;
     if (daySnaps && daySnaps.length > 0) {
+      dayStartEquity = daySnaps[0].equity;
+      dayEndEquity = daySnaps[daySnaps.length - 1].equity;
+      let peak = dayStartEquity;
+      for (const snap of daySnaps) {
+        if (snap.equity > peak) peak = snap.equity;
+        const dd = peak > 0 ? ((peak - snap.equity) / peak) * 100 : 0;
+        if (dd > dayMaxDD) dayMaxDD = dd;
+      }
+    }
+
+    if ((daySnaps && daySnaps.length > 0) || dayTrades.length > 0) {
       tradingDays++;
       dailyBreakdown.push({
         day: dayKey,
         pnl: dayClosedPnl,
         trades: dayTrades.length,
-        equity: daySnaps[daySnaps.length - 1].equity,
+        equity: dayEndEquity || dayStartEquity,
+        startEquity: dayStartEquity,
+        endEquity: dayEndEquity,
+        returnPct: dayStartEquity > 0 ? ((dayEndEquity - dayStartEquity) / dayStartEquity) * 100 : 0,
+        fees: dayFees,
+        winRate: dayClosedTrades.length > 0 ? dayWins.length / dayClosedTrades.length : 0,
+        profitFactor: dayTotalLoss > 0 ? dayTotalWin / dayTotalLoss : (dayTotalWin > 0 ? Infinity : 0),
+        avgWin: dayWins.length > 0 ? dayTotalWin / dayWins.length : 0,
+        avgLoss: dayLosses.length > 0 ? dayTotalLoss / dayLosses.length : 0,
+        drawdownMaxPct: dayMaxDD,
+        topWinners,
+        topLosers,
+        tradeDetails: dayTrades.map(t => ({
+          timestamp: t.timestamp,
+          symbol: t.symbol,
+          action: t.action,
+          price: t.price,
+          qty: t.qty || 0,
+          notional: t.notional || 0,
+          fee: t.fee,
+          pnl: t.pnl ?? null,
+          reason: t.reason || "",
+          side: (t as any).side,
+        })),
       });
     }
   }

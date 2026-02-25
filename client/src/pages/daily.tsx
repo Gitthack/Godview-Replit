@@ -566,6 +566,38 @@ function generateReviewLog(state: DailyState, accountName: string): string {
   return lines.join("\n");
 }
 
+interface MonthlyTradeDetail {
+  timestamp: number;
+  symbol: string;
+  action: string;
+  price: number;
+  qty: number;
+  notional: number;
+  fee: number;
+  pnl: number | null;
+  reason: string;
+  side?: string;
+}
+
+interface MonthlyDayBreakdown {
+  day: string;
+  pnl: number;
+  trades: number;
+  equity: number;
+  startEquity: number;
+  endEquity: number;
+  returnPct: number;
+  fees: number;
+  winRate: number;
+  profitFactor: number;
+  avgWin: number;
+  avgLoss: number;
+  drawdownMaxPct: number;
+  topWinners: { symbol: string; pnl: number }[];
+  topLosers: { symbol: string; pnl: number }[];
+  tradeDetails: MonthlyTradeDetail[];
+}
+
 interface MonthlySummary {
   month: string;
   account: string;
@@ -582,7 +614,7 @@ interface MonthlySummary {
   avgLoss: number;
   maxDrawdownPct: number;
   tradingDays: number;
-  dailyBreakdown: { day: string; pnl: number; trades: number; equity: number }[];
+  dailyBreakdown: MonthlyDayBreakdown[];
 }
 
 function generateMonthlyLog(summary: MonthlySummary, accountName: string): string {
@@ -594,18 +626,51 @@ function generateMonthlyLog(summary: MonthlySummary, accountName: string): strin
   lines.push(`Fees: -$${summary.fees.toFixed(2)}`);
   lines.push(`Max Drawdown: -${summary.maxDrawdownPct.toFixed(2)}%`);
   lines.push("");
-  lines.push(`--- Stats ---`);
+  lines.push(`--- Monthly Stats ---`);
   lines.push(`Trades: ${summary.tradesCount} | Trading Days: ${summary.tradingDays}`);
   lines.push(`Win Rate: ${(summary.winRate * 100).toFixed(1)}%`);
   lines.push(`PF: ${summary.profitFactor === Infinity ? "INF" : summary.profitFactor.toFixed(2)}`);
   lines.push(`Avg Win: +$${summary.avgWin.toFixed(2)} | Avg Loss: -$${summary.avgLoss.toFixed(2)}`);
 
   if (summary.dailyBreakdown.length > 0) {
-    lines.push("");
-    lines.push(`--- Daily Breakdown ---`);
     for (const d of summary.dailyBreakdown) {
-      const pnlStr = d.pnl >= 0 ? `+$${d.pnl.toFixed(2)}` : `$${d.pnl.toFixed(2)}`;
-      lines.push(`  ${d.day}: ${pnlStr} (${d.trades} trades) Eq: $${d.equity.toFixed(0)}`);
+      lines.push("");
+      lines.push(`╔══════════════════════════════════════`);
+      lines.push(`║ ${d.day}`);
+      lines.push(`╚══════════════════════════════════════`);
+      lines.push(`Equity: $${d.startEquity.toFixed(2)} -> $${d.endEquity.toFixed(2)}`);
+      const dayPnlStr = d.pnl >= 0 ? `+$${d.pnl.toFixed(2)}` : `$${d.pnl.toFixed(2)}`;
+      const dayRetStr = d.returnPct >= 0 ? `+${d.returnPct.toFixed(2)}%` : `${d.returnPct.toFixed(2)}%`;
+      lines.push(`P&L: ${dayPnlStr} (${dayRetStr})`);
+      lines.push(`Fees: -$${d.fees.toFixed(2)} | Drawdown: -${d.drawdownMaxPct.toFixed(2)}%`);
+      lines.push(`Trades: ${d.trades} | Win Rate: ${(d.winRate * 100).toFixed(1)}% | PF: ${d.profitFactor === Infinity ? "INF" : d.profitFactor.toFixed(2)}`);
+      lines.push(`Avg W: +$${d.avgWin.toFixed(2)} | Avg L: -$${d.avgLoss.toFixed(2)}`);
+
+      if (d.topWinners.length > 0) {
+        lines.push("");
+        lines.push(`  Top Winners:`);
+        d.topWinners.forEach(w => lines.push(`    ${w.symbol.replace("USDT", "")}: +$${w.pnl.toFixed(2)}`));
+      }
+      if (d.topLosers.length > 0) {
+        lines.push("");
+        lines.push(`  Top Losers:`);
+        d.topLosers.forEach(w => lines.push(`    ${w.symbol.replace("USDT", "")}: $${w.pnl.toFixed(2)}`));
+      }
+
+      if (d.tradeDetails.length > 0) {
+        lines.push("");
+        lines.push(`  Trades (${d.tradeDetails.length}):`);
+        for (const tr of d.tradeDetails) {
+          const time = new Date(tr.timestamp).toLocaleTimeString();
+          const action = tr.action.replace("_MANUAL", "").replace("_PARTIAL", "");
+          const pnlStr = tr.pnl !== null ? ` | PnL: ${tr.pnl >= 0 ? "+" : ""}$${tr.pnl.toFixed(2)}` : "";
+          const feeStr = tr.fee > 0 ? ` | Fee: $${tr.fee.toFixed(4)}` : "";
+          lines.push(`    [${time}] ${action} ${tr.symbol.replace("USDT", "")} @ $${tr.price.toFixed(4)}${pnlStr}${feeStr}`);
+          if (tr.reason) {
+            lines.push(`      -> ${tr.reason}`);
+          }
+        }
+      }
     }
   }
 
@@ -734,7 +799,7 @@ function ReviewLog({ state, accountName, selectedAccount }: { state: DailyState;
           {viewMode === "monthly" && monthlyLoading ? (
             <div className="text-center py-4 text-muted-foreground text-sm">Loading monthly summary...</div>
           ) : (
-            <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/50 p-3 rounded-md overflow-x-auto max-h-[400px] overflow-y-auto select-all" data-testid="text-review-log">
+            <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/50 p-3 rounded-md overflow-x-auto max-h-[600px] overflow-y-auto select-all" data-testid="text-review-log">
               {logText}
             </pre>
           )}
