@@ -16,6 +16,8 @@ import {
   type BiRegimeInfo,
   type Kline
 } from "@shared/schema";
+import { canOpen, canClose, recordOpenResult, recordCloseResult } from "./guards/exitGuard";
+import { logTradeEvent } from "./guards/tradeLogger";
 
 interface SignalTriggerState {
   lastTriggeredAt: number;
@@ -490,6 +492,12 @@ class ShortLabEngine {
       if (this.positions.has(symbol) || this.positions.size >= this.settings.maxOpenPositions) return;
       if (this.cash < this.settings.marginPerTradeUSDT) return;
 
+      const guardCheck = canOpen(symbol, { symbol, entryPrice: markPrice });
+      if (!guardCheck.allowed) {
+        console.log(`[SHORTLAB] ${symbol}: Guard blocked S1 open - ${guardCheck.reason}`);
+        return;
+      }
+
       const reason = `S1: Peak=${watch.peakHigh.toFixed(4)}, RSI=${rsi.toFixed(1)} (from ${watch.rejectCandleRsi.toFixed(1)}), close=${close.toFixed(4)}<EMA10=${ema10.toFixed(4)}, dist20=${(priceDistance20 * 100).toFixed(2)}%`;
 
       const structureStop = watch.peakHigh * (1 + this.settings.stopBuffer);
@@ -544,6 +552,12 @@ class ShortLabEngine {
 
       if (this.positions.has(symbol) || this.positions.size >= this.settings.maxOpenPositions) return;
       if (this.cash < this.settings.marginPerTradeUSDT) return;
+
+      const guardCheck = canOpen(symbol, { symbol, entryPrice: markPrice });
+      if (!guardCheck.allowed) {
+        console.log(`[SHORTLAB] ${symbol}: Guard blocked S2 open - ${guardCheck.reason}`);
+        return;
+      }
 
       const reason = `S2: Breakdown-Retest-Fail, close=${close.toFixed(4)}<EMA10=${ema10.toFixed(4)}<EMA20=${ema20.toFixed(4)}, RSI=${rsi.toFixed(1)}, dist20=${(priceDistance20 * 100).toFixed(2)}%`;
 
@@ -630,6 +644,15 @@ class ShortLabEngine {
     await this.savePosition(position);
     await this.saveTrade(trade);
     this.scheduleSave();
+
+    recordOpenResult(symbol, slippagePct);
+    logTradeEvent({
+      symbol, actionType: `OPEN_${mode}`, account: "shortlab",
+      side: "SHORT", positionId: position.id, qty, notional, price: entryPrice,
+      mark: markPrice, fee, slippagePct, realizedPnl: null, unrealizedPnl: 0,
+      reason, mode, indicators: { ema10: ind.ema10, ema20: ind.ema20, rsi: ind.rsi, dist20: (markPrice - ind.ema20) / ind.ema20 },
+      guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
+    });
 
     console.log(`[SHORTLAB] OPENED SHORT ${symbol} @ ${entryPrice.toFixed(6)} | ${mode} | SL=${stopLossPrice.toFixed(6)} | margin=$${margin}`);
   }
@@ -770,6 +793,17 @@ class ShortLabEngine {
     this.totalClosedTrades++;
 
     await this.saveTrade(trade);
+
+    recordCloseResult(symbol, position.id, action, pnl, slippagePct);
+    logTradeEvent({
+      symbol, actionType: action, account: "shortlab",
+      side: "SHORT", positionId: position.id, qty: closingQty,
+      notional, price: exitPrice, mark: markPrice, fee, slippagePct,
+      realizedPnl: pnl, unrealizedPnl: position.unrealizedPnl,
+      reason, mode: position.entryMode,
+      indicators: { ema10: position.exitPlan.ema10, ema20: position.exitPlan.ema20, rsi: 0, dist20: 0 },
+      guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
+    });
 
     if (position.qtyRemaining <= 0.00001) {
       this.positions.delete(symbol);

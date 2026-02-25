@@ -7,7 +7,7 @@ import { paperEngine } from "./paper";
 import { paperV2Engine } from "./paper-v2";
 import { shortLabEngine } from "./shortlab";
 import { paperSettingsSchema } from "@shared/schema";
-import { startSnapshotRecording, getRecentDays, getDailyState, toggleAutoTrading } from "./daily";
+import { startSnapshotRecording, getRecentDays, getDailyState, toggleAutoTrading, getMonthlySummary, getAvailableMonths } from "./daily";
 import type { TopMover, KlineData, Kline, RegimeInfo, SignalColor } from "@shared/schema";
 import { 
   initializeAutoDeploy, 
@@ -864,6 +864,29 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error toggling auto trading:", error);
       res.status(500).json({ error: "Failed to toggle auto trading" });
+    }
+  });
+
+  app.get("/api/daily/months", async (_req, res) => {
+    try {
+      res.json(getAvailableMonths());
+    } catch (error) {
+      res.status(500).json({ error: "Failed to get months" });
+    }
+  });
+
+  app.get("/api/daily/monthly", async (req, res) => {
+    try {
+      const account = (req.query.account as string) || "paper";
+      const month = req.query.month as string;
+      if (!month || !/^\d{4}-\d{2}$/.test(month)) {
+        return res.status(400).json({ error: "Month required in YYYY-MM format" });
+      }
+      const summary = await getMonthlySummary(account, month);
+      res.json(summary);
+    } catch (error) {
+      console.error("Error getting monthly summary:", error);
+      res.status(500).json({ error: "Failed to get monthly summary" });
     }
   });
 

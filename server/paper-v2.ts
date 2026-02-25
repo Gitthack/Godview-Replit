@@ -27,6 +27,8 @@ import {
   checkEntryFilter, 
   checkContinuationRetest 
 } from "./strategy";
+import { canOpen, canClose, recordOpenResult, recordCloseResult, recordDuplicateClose, isBlacklisted } from "./guards/exitGuard";
+import { logTradeEvent } from "./guards/tradeLogger";
 
 interface SignalTriggerState {
   lastTriggeredAt: number;
@@ -71,8 +73,23 @@ class PaperV2TradingEngine {
   private static readonly FIXED_LEVERAGE = 5;
   private static readonly MAX_POSITIONS = 5;
 
+  private static readonly MIN_CLOSE_NOTIONAL = 5;
+
   constructor() {
-    this.settings = { ...config.paper };
+    this.settings = {
+      ...config.paper,
+      exitPlan: {
+        ...config.paper.exitPlan,
+        peakZoneBuffer: 0.009,
+        emaRetestBand: 0.006,
+        tp1SellPct: 0.70,
+        tp2SellPct: 0.20,
+        stallBars: 8,
+        stallExitPct: 0.30,
+        runnerConfirmBars: 2,
+        nextTouchWindowBars: 18,
+      },
+    };
     this.equity = PaperV2TradingEngine.INITIAL_CAPITAL;
     this.cash = PaperV2TradingEngine.INITIAL_CAPITAL;
   }
@@ -376,6 +393,12 @@ class PaperV2TradingEngine {
       return;
     }
 
+    const guardCheck = canOpen(symbol, { symbol, entryPrice: currentPrice });
+    if (!guardCheck.allowed) {
+      console.log(`[PAPER-V2] ${symbol}: Guard blocked open - ${guardCheck.reason}`);
+      return;
+    }
+
     const cachedKlines = klines || this.klineCache.get(symbol);
     const rawKlines = cachedKlines?.map(k => ({
       openTime: k.openTime,
@@ -513,9 +536,8 @@ class PaperV2TradingEngine {
     const position = this.positions.get(symbol);
     if (!position || position.qtyRemaining <= 0) return;
     
-    // CRITICAL: Price sanity check - reject prices that are too far from entry
     const priceDiffPct = Math.abs((currentPrice - position.entryPrice) / position.entryPrice) * 100;
-    if (priceDiffPct > 500) { // More than 5x difference - definitely corrupt data
+    if (priceDiffPct > 500) {
       console.error(`[PAPER-V2] REJECTED corrupt exit price for ${symbol}: price=${currentPrice.toFixed(6)}, entry=${position.entryPrice.toFixed(6)}, diff=${priceDiffPct.toFixed(1)}%`);
       return;
     }
@@ -548,9 +570,11 @@ class PaperV2TradingEngine {
       state.recentCloses.shift();
     }
 
+    const indicators = { ema10, ema20, rsi: 0, dist20: ema20 > 0 ? (currentPrice - ema20) / ema20 : 0 };
+
     if (currentPrice <= position.stopLossPrice) {
       await this.closePositionFull(symbol, position.stopLossPrice, 
-        `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)}`);
+        `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)}`, indicators);
       return;
     }
 
@@ -559,16 +583,27 @@ class PaperV2TradingEngine {
 
     if (!state.tp1Done && inPeakZone) {
       const sellQty = position.qtyRemaining * ep.tp1SellPct;
-      if (sellQty >= ep.minQty) {
-        await this.closePositionPartial(symbol, currentPrice, sellQty,
-          `TP1: touched peak zone. mark=${currentPrice.toFixed(6)} >= peakHigh*(1-${ep.peakZoneBuffer*100}%)=${peakZoneThreshold.toFixed(6)}, peakHigh=${peakHigh.toFixed(6)}`);
-        state.tp1Done = true;
-        state.runnerMode = true;
-        state.peakZonePrice = peakHigh;
-        state.peakZoneTime = candleTime;
-        state.lastActionCandleTime = candleTime;
-        await this.savePosition(position);
-        return;
+      const sellNotional = sellQty * currentPrice;
+      if (sellQty >= ep.minQty && sellNotional >= PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+        const guardResult = canClose(position.id, symbol, "CLOSE_TP1", {
+          symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "TP1",
+          entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
+          feeRate: this.settings.feeRate, side: "LONG",
+        });
+        if (!guardResult.allowed) {
+          console.log(`[PAPER-V2] ${symbol}: TP1 blocked - ${guardResult.reason}`);
+          logTradeEvent({ symbol, actionType: "CLOSE_TP1_BLOCKED", account: "paper-v2", reason: guardResult.reason, positionId: position.id, indicators, guardrail: { allowed: false, blockedBy: guardResult.reason, costEstimate: null, expectedProfit: null } });
+        } else {
+          await this.closePositionPartial(symbol, currentPrice, sellQty,
+            `TP1: touched peak zone. mark=${currentPrice.toFixed(6)} >= peakHigh*(1-${ep.peakZoneBuffer*100}%)=${peakZoneThreshold.toFixed(6)}, peakHigh=${peakHigh.toFixed(6)}`, "TP1", indicators);
+          state.tp1Done = true;
+          state.runnerMode = true;
+          state.peakZonePrice = peakHigh;
+          state.peakZoneTime = candleTime;
+          state.lastActionCandleTime = candleTime;
+          await this.savePosition(position);
+          return;
+        }
       }
     }
 
@@ -579,19 +614,29 @@ class PaperV2TradingEngine {
       state.stallCount = 0;
     }
 
-    if (!state.stallDone && state.stallCount >= ep.stallBars && position.unrealizedPnl > 0) {
+    if (!state.stallDone && !state.tp1Done && state.stallCount >= ep.stallBars && position.unrealizedPnl > 0) {
       const sellQty = position.qtyRemaining * ep.stallExitPct;
+      const sellNotional = sellQty * currentPrice;
       const recentClosesStr = state.recentCloses.slice(-ep.stallBars).map(c => c.toFixed(4)).join(", ");
-      if (sellQty >= ep.minQty) {
-        await this.closePositionPartial(symbol, currentPrice, sellQty,
-          `STALL: ${ep.stallBars} bars close below EMA20. EMA20=${ema20.toFixed(6)}, closes=[${recentClosesStr}]`);
-        state.stallDone = true;
-        state.lastActionCandleTime = candleTime;
-        await this.savePosition(position);
-        return;
-      } else if (position.qtyRemaining > 0) {
+      if (sellQty >= ep.minQty && sellNotional >= PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+        const guardResult = canClose(position.id, symbol, "CLOSE_STALL", {
+          symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "STALL",
+          entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
+          feeRate: this.settings.feeRate, side: "LONG",
+        });
+        if (!guardResult.allowed) {
+          console.log(`[PAPER-V2] ${symbol}: STALL blocked - ${guardResult.reason}`);
+        } else {
+          await this.closePositionPartial(symbol, currentPrice, sellQty,
+            `STALL: ${ep.stallBars} bars close below EMA20. EMA20=${ema20.toFixed(6)}, closes=[${recentClosesStr}]`, "STALL", indicators);
+          state.stallDone = true;
+          state.lastActionCandleTime = candleTime;
+          await this.savePosition(position);
+          return;
+        }
+      } else if (position.qtyRemaining > 0 && position.qtyRemaining * currentPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
         await this.closePositionFull(symbol, currentPrice,
-          `STALL EXIT (full): remaining qty too small. EMA20=${ema20.toFixed(6)}`);
+          `STALL EXIT (full): remaining notional too small. EMA20=${ema20.toFixed(6)}`, indicators);
         return;
       }
     }
@@ -608,13 +653,23 @@ class PaperV2TradingEngine {
         const barsSinceRetest = Math.floor((candleTime - state.retestTime) / (30 * 60 * 1000));
         if (barsSinceRetest <= ep.nextTouchWindowBars && inPeakZone) {
           const sellQty = position.qtyRemaining * ep.tp2SellPct;
-          if (sellQty >= ep.minQty) {
-            await this.closePositionPartial(symbol, currentPrice, sellQty,
-              `TP2: EMA20 retest held + second peak touch. mark=${currentPrice.toFixed(6)}, EMA20=${ema20.toFixed(6)}`);
-            state.tp2Done = true;
-            state.lastActionCandleTime = candleTime;
-            await this.savePosition(position);
-            return;
+          const sellNotional = sellQty * currentPrice;
+          if (sellQty >= ep.minQty && sellNotional >= PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+            const guardResult = canClose(position.id, symbol, "CLOSE_TP2", {
+              symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "TP2",
+              entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
+              feeRate: this.settings.feeRate, side: "LONG",
+            });
+            if (!guardResult.allowed) {
+              console.log(`[PAPER-V2] ${symbol}: TP2 blocked - ${guardResult.reason}`);
+            } else {
+              await this.closePositionPartial(symbol, currentPrice, sellQty,
+                `TP2: EMA20 retest held + second peak touch. mark=${currentPrice.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, "TP2", indicators);
+              state.tp2Done = true;
+              state.lastActionCandleTime = candleTime;
+              await this.savePosition(position);
+              return;
+            }
           }
         }
       }
@@ -623,15 +678,19 @@ class PaperV2TradingEngine {
     if (state.runnerMode && position.qtyRemaining > 0) {
       if (lastClose < ema20) {
         await this.closePositionFull(symbol, currentPrice,
-          `RUNNER: close < EMA20 hard exit. close=${lastClose.toFixed(6)}, EMA20=${ema20.toFixed(6)}`);
+          `RUNNER: close < EMA20 hard exit. close=${lastClose.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, indicators);
         return;
       }
 
+      const confirmBars = ep.runnerConfirmBars;
       if (lastClose < ema10) {
-        const prevKline = klines[klines.length - 2];
-        if (prevKline && prevKline.close < ema10) {
+        let confirmCount = 1;
+        for (let i = klines.length - 2; i >= Math.max(0, klines.length - confirmBars); i--) {
+          if (klines[i].close < ema10) confirmCount++;
+        }
+        if (confirmCount >= confirmBars) {
           await this.closePositionFull(symbol, currentPrice,
-            `RUNNER: close < EMA10 confirmed. close=${lastClose.toFixed(6)}, prevClose=${prevKline.close.toFixed(6)}, EMA10=${ema10.toFixed(6)}`);
+            `RUNNER: close < EMA10 confirmed (${confirmCount}/${confirmBars} bars). close=${lastClose.toFixed(6)}, EMA10=${ema10.toFixed(6)}`, indicators);
           return;
         }
       }
@@ -739,15 +798,31 @@ class PaperV2TradingEngine {
     await this.savePosition(position);
     await this.saveTrade(trade);
     this.scheduleSave();
+
+    logTradeEvent({
+      symbol, actionType: "OPEN", account: "paper-v2",
+      side: "LONG", positionId: position.id, qty, notional: actualNotional,
+      price: entryPrice, mark: entryPrice, fee, realizedPnl: null,
+      unrealizedPnl: 0, reason: position.signalReason, mode: entryMode,
+      indicators: { ema10, ema20, rsi: 0, dist20: ema20 > 0 ? (entryPrice - ema20) / ema20 : 0 },
+      guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
+    });
+
     console.log(`[PAPER-V2] Opened ${symbol}: qty=${qty.toFixed(6)}, entry=${entryPrice.toFixed(6)}, capital=$${capitalForTrade.toFixed(2)}`);
   }
 
-  private async closePositionPartial(symbol: string, exitPrice: number, sellQty: number, reason: string): Promise<void> {
+  private async closePositionPartial(symbol: string, exitPrice: number, sellQty: number, reason: string, tpLevel: string = "", indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
 
     const actualSellQty = Math.min(sellQty, position.qtyRemaining);
     if (actualSellQty <= 0) return;
+
+    const closeNotional = actualSellQty * exitPrice;
+    if (closeNotional < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+      console.log(`[PAPER-V2] ${symbol}: Partial close skipped - notional $${closeNotional.toFixed(2)} below min $${PaperV2TradingEngine.MIN_CLOSE_NOTIONAL}`);
+      return;
+    }
 
     const pnl = (exitPrice - position.entryPrice) * actualSellQty;
     const fee = actualSellQty * exitPrice * this.settings.feeRate;
@@ -768,7 +843,7 @@ class PaperV2TradingEngine {
       action: "CLOSE_PARTIAL",
       price: exitPrice,
       qty: actualSellQty,
-      notional: actualSellQty * exitPrice,
+      notional: closeNotional,
       fee,
       pnl: netPnl,
       reason,
@@ -778,14 +853,26 @@ class PaperV2TradingEngine {
     await this.savePosition(position);
     await this.saveTrade(trade);
     this.scheduleSave();
+
+    recordCloseResult(symbol, position.id, tpLevel, netPnl, 0);
+    logTradeEvent({
+      symbol, actionType: `CLOSE_${tpLevel || "PARTIAL"}`, account: "paper-v2",
+      side: "LONG", positionId: position.id, qty: actualSellQty,
+      notional: closeNotional, price: exitPrice, mark: position.markPrice,
+      fee, realizedPnl: netPnl, unrealizedPnl: position.unrealizedPnl,
+      reason, mode: position.entryMode,
+      indicators: indicators || { ema10: 0, ema20: 0, rsi: 0, dist20: 0 },
+      guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
+    });
+
     console.log(`[PAPER-V2] Partial close ${symbol}: qty=${actualSellQty.toFixed(6)}, price=${exitPrice.toFixed(6)}, pnl=${netPnl.toFixed(2)}, reason=${reason.substring(0, 50)}...`);
 
-    if (position.qtyRemaining <= this.settings.exitPlan.minQty) {
-      await this.closePositionFull(symbol, exitPrice, "Remaining qty below minimum - full exit");
+    if (position.qtyRemaining <= this.settings.exitPlan.minQty || position.qtyRemaining * exitPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+      await this.closePositionFull(symbol, exitPrice, "Remaining qty/notional below minimum - full exit", indicators);
     }
   }
 
-  private async closePositionFull(symbol: string, exitPrice: number, reason: string): Promise<void> {
+  private async closePositionFull(symbol: string, exitPrice: number, reason: string, indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
 
@@ -825,6 +912,18 @@ class PaperV2TradingEngine {
     };
 
     this.trades.push(trade);
+
+    recordCloseResult(symbol, position.id, "FULL", netPnl, 0);
+    logTradeEvent({
+      symbol, actionType: "CLOSE_FULL", account: "paper-v2",
+      side: "LONG", positionId: position.id, qty: remainingQty,
+      notional: remainingQty * exitPrice, price: exitPrice, mark: position.markPrice,
+      fee, realizedPnl: netPnl, unrealizedPnl: 0,
+      reason, mode: position.entryMode,
+      indicators: indicators || { ema10: 0, ema20: 0, rsi: 0, dist20: 0 },
+      guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
+    });
+
     this.positions.delete(symbol);
     this.klineCache.delete(symbol);
     

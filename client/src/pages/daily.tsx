@@ -356,7 +356,7 @@ export default function Daily() {
             </CardContent>
           </Card>
 
-          <ReviewLog state={state} accountName={ACCOUNTS.find(a => a.id === selectedAccount)?.name || selectedAccount} />
+          <ReviewLog state={state} accountName={ACCOUNTS.find(a => a.id === selectedAccount)?.name || selectedAccount} selectedAccount={selectedAccount} />
         </div>
       ) : (
         <div className="text-center py-12 text-muted-foreground">
@@ -566,11 +566,85 @@ function generateReviewLog(state: DailyState, accountName: string): string {
   return lines.join("\n");
 }
 
-function ReviewLog({ state, accountName }: { state: DailyState; accountName: string }) {
+interface MonthlySummary {
+  month: string;
+  account: string;
+  startEquity: number;
+  endEquity: number;
+  returnPct: number;
+  totalPnl: number;
+  realizedPnl: number;
+  fees: number;
+  tradesCount: number;
+  winRate: number;
+  profitFactor: number;
+  avgWin: number;
+  avgLoss: number;
+  maxDrawdownPct: number;
+  tradingDays: number;
+  dailyBreakdown: { day: string; pnl: number; trades: number; equity: number }[];
+}
+
+function generateMonthlyLog(summary: MonthlySummary, accountName: string): string {
+  const lines: string[] = [];
+  lines.push(`========== ${accountName} | Monthly: ${summary.month} ==========`);
+  lines.push(`Equity: $${summary.startEquity.toFixed(2)} -> $${summary.endEquity.toFixed(2)}`);
+  lines.push(`Return: ${summary.returnPct >= 0 ? "+" : ""}${summary.returnPct.toFixed(2)}%`);
+  lines.push(`P&L: ${summary.totalPnl >= 0 ? "+" : ""}$${summary.totalPnl.toFixed(2)}`);
+  lines.push(`Fees: -$${summary.fees.toFixed(2)}`);
+  lines.push(`Max Drawdown: -${summary.maxDrawdownPct.toFixed(2)}%`);
+  lines.push("");
+  lines.push(`--- Stats ---`);
+  lines.push(`Trades: ${summary.tradesCount} | Trading Days: ${summary.tradingDays}`);
+  lines.push(`Win Rate: ${(summary.winRate * 100).toFixed(1)}%`);
+  lines.push(`PF: ${summary.profitFactor === Infinity ? "INF" : summary.profitFactor.toFixed(2)}`);
+  lines.push(`Avg Win: +$${summary.avgWin.toFixed(2)} | Avg Loss: -$${summary.avgLoss.toFixed(2)}`);
+
+  if (summary.dailyBreakdown.length > 0) {
+    lines.push("");
+    lines.push(`--- Daily Breakdown ---`);
+    for (const d of summary.dailyBreakdown) {
+      const pnlStr = d.pnl >= 0 ? `+$${d.pnl.toFixed(2)}` : `$${d.pnl.toFixed(2)}`;
+      lines.push(`  ${d.day}: ${pnlStr} (${d.trades} trades) Eq: $${d.equity.toFixed(0)}`);
+    }
+  }
+
+  lines.push("");
+  lines.push(`========== END ==========`);
+  return lines.join("\n");
+}
+
+function ReviewLog({ state, accountName, selectedAccount }: { state: DailyState; accountName: string; selectedAccount: string }) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [viewMode, setViewMode] = useState<"daily" | "monthly">("daily");
+  const [selectedMonth, setSelectedMonth] = useState("");
 
-  const logText = generateReviewLog(state, accountName);
+  const { data: months } = useQuery<string[]>({
+    queryKey: ["/api/daily/months"],
+  });
+
+  useEffect(() => {
+    if (months && months.length > 0 && !selectedMonth) {
+      setSelectedMonth(months[0]);
+    }
+  }, [months, selectedMonth]);
+
+  const { data: monthlySummary, isLoading: monthlyLoading } = useQuery<MonthlySummary>({
+    queryKey: ["/api/daily/monthly", selectedAccount, selectedMonth],
+    queryFn: async () => {
+      const res = await fetch(`/api/daily/monthly?account=${selectedAccount}&month=${selectedMonth}`);
+      if (!res.ok) throw new Error("Failed to fetch monthly summary");
+      return res.json();
+    },
+    enabled: viewMode === "monthly" && !!selectedMonth,
+  });
+
+  const logText = viewMode === "daily"
+    ? generateReviewLog(state, accountName)
+    : monthlySummary
+      ? generateMonthlyLog(monthlySummary, accountName)
+      : "Loading...";
 
   const handleCopy = async () => {
     try {
@@ -602,26 +676,68 @@ function ReviewLog({ state, accountName }: { state: DailyState; accountName: str
             Review Log
             {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </CardTitle>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleCopy}
-            className="h-7 px-2 text-xs"
-            data-testid="button-copy-log"
-          >
-            {copied ? (
-              <><Check className="w-3 h-3 mr-1 text-emerald-400" /> Copied</>
-            ) : (
-              <><Copy className="w-3 h-3 mr-1" /> Copy</>
+          <div className="flex items-center gap-2">
+            {expanded && (
+              <>
+                <div className="flex items-center bg-muted rounded-md p-0.5">
+                  <Button
+                    size="sm"
+                    variant={viewMode === "daily" ? "default" : "ghost"}
+                    onClick={() => setViewMode("daily")}
+                    className="h-6 px-2 text-xs"
+                    data-testid="button-view-daily"
+                  >
+                    Daily
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={viewMode === "monthly" ? "default" : "ghost"}
+                    onClick={() => setViewMode("monthly")}
+                    className="h-6 px-2 text-xs"
+                    data-testid="button-view-monthly"
+                  >
+                    Monthly
+                  </Button>
+                </div>
+                {viewMode === "monthly" && months && (
+                  <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                    <SelectTrigger className="w-[120px] h-7 text-xs" data-testid="select-month">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {months.map(m => (
+                        <SelectItem key={m} value={m}>{m}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </>
             )}
-          </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleCopy}
+              className="h-7 px-2 text-xs"
+              data-testid="button-copy-log"
+            >
+              {copied ? (
+                <><Check className="w-3 h-3 mr-1 text-emerald-400" /> Copied</>
+              ) : (
+                <><Copy className="w-3 h-3 mr-1" /> Copy</>
+              )}
+            </Button>
+          </div>
         </div>
       </CardHeader>
       {expanded && (
         <CardContent>
-          <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/50 p-3 rounded-md overflow-x-auto max-h-[400px] overflow-y-auto select-all" data-testid="text-review-log">
-            {logText}
-          </pre>
+          {viewMode === "monthly" && monthlyLoading ? (
+            <div className="text-center py-4 text-muted-foreground text-sm">Loading monthly summary...</div>
+          ) : (
+            <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/50 p-3 rounded-md overflow-x-auto max-h-[400px] overflow-y-auto select-all" data-testid="text-review-log">
+              {logText}
+            </pre>
+          )}
         </CardContent>
       )}
     </Card>

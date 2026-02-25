@@ -1,0 +1,59 @@
+You are working inside my Replit repo for “InTeL v2 / Short Lab” paper trading bot.
+
+Goal: reduce over-fragmented exits, eliminate duplicate closes, and improve net P&L by enforcing cost-aware exits and slippage/fee guardrails.
+
+Requirements (must implement all):
+1) Exit Plan: change exit behavior to at most 2 partial exits + runner.
+   - TP1 sells 70% when price reaches “peak zone” with buffer 0.9%.
+   - TP2 sells 20% when EMA20 retest bounce is confirmed within retest band 0.6%.
+   - Runner keeps 10% and trails EMA10; require runner confirm bars = 2 before trailing updates.
+   - Stall logic: stallBars = 8, stallExitPct = 30%. Stall exit triggers only if price fails to hold above EMA20 for stallBars AND no TP1 happened.
+   - Next touch window = 18 bars.
+   - Enforce MIN_CLOSE_NOTIONAL and MIN_QTY so we never create tiny “dust” closes.
+
+2) Idempotency / de-dup: prevent duplicate CLOSE_* events and duplicate order submissions.
+   - Every position must have a positionId.
+   - Every order must have a clientOrderId (deterministic: `${positionId}:${action}:${tpLevel}:${timestampBucket}`).
+   - Keep an in-memory + persisted dedup store (JSON file in logs/) keyed by clientOrderId and (positionId, action) with TTL 5 seconds.
+   - If an action is already “in flight”, block additional submits.
+
+3) Cost-aware gate: before sending any partial close, estimate cost and block if not worth it.
+   - EstimatedCost = (openFee + closeFee + slippageCost + fundingEst) for that partial.
+   - Require expectedProfit >= 3x EstimatedCost, else skip the partial close.
+   - Also enforce a minimum TP distance: TP1 move must be >= 0.6% from entry (or from current for mean-reversion exits).
+
+4) Slippage guard + blacklist:
+   - Measure realized slippage for every open and close.
+   - If entry slippage > 0.30% OR exit slippage > 0.50%, blacklist that symbol for 48 hours (persisted).
+   - If duplicate close is detected, blacklist symbol for 24 hours.
+   - After a losing trade, cooldown that symbol for 30 minutes.
+
+5) Logging:
+   - Write structured JSONL logs to ./logs/trades.jsonl
+   - Each event must include: ts, run_id, symbol, side, positionId, actionType, qty, notional, price, mark, fee, slippagePct, realizedPnl, unrealizedPnl, reason, mode, indicators snapshot (EMA10/EMA20/RSI/dist20), and which guardrail blocked/allowed the action.
+   - Ensure open positions display shows side (avoid “undefined BAN” bug).
+
+Deliverables:
+- Identify where in the code exits are triggered and where orders are created.
+- Implement a new module: `guards/exitGuard.js` that exposes:
+  - canOpen(symbol, context)
+  - canClose(positionId, symbol, actionType, context)
+  - recordOpenResult(...)
+  - recordCloseResult(...)
+  - isBlacklisted(symbol)
+- Refactor exit executor to use the guard module.
+- Add a `npm run review` script that summarizes last 24h: trades, winrate, PF, total fees, avg pnl per close, duplicate close count, and top symbols by slippage.
+
+Constraints:
+- Do NOT change the strategy entry logic except where required to add missing metadata (positionId/side/mode).
+- Prefer simple readable code over complex architecture.
+- Add comments explaining each guardrail.
+- After implementing, run the existing paper trading flow and show a sample of new logs proving dedup + fewer partial closes.
+
+Start by scanning the repo to find:
+- where positions are stored/updated
+- where CLOSE_TP1/CLOSE_TP2/CLOSE_TIME is emitted
+- where fees/slippage are computed
+Then implement the changes.
+
+Do not change anything for Intel, p&l log please add one month summarize version selection  

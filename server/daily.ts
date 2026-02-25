@@ -265,7 +265,7 @@ export async function getDailyState(account: string, dayKey?: string): Promise<D
 
   const dailyPositions: DailyPosition[] = positions.map((p: any) => ({
     symbol: p.symbol,
-    side: p.side,
+    side: p.side || (account === "shortlab" ? "SHORT" : "LONG"),
     entry: p.entryPrice,
     mark: p.markPrice,
     notional: p.notional,
@@ -334,6 +334,149 @@ export async function getDailyState(account: string, dayKey?: string): Promise<D
     positions: dailyPositions,
     trades: todayTrades,
   };
+}
+
+export async function getMonthlySummary(account: string, month: string): Promise<{
+  month: string;
+  account: string;
+  startEquity: number;
+  endEquity: number;
+  returnPct: number;
+  totalPnl: number;
+  realizedPnl: number;
+  fees: number;
+  tradesCount: number;
+  winRate: number;
+  profitFactor: number;
+  avgWin: number;
+  avgLoss: number;
+  maxDrawdownPct: number;
+  tradingDays: number;
+  dailyBreakdown: { day: string; pnl: number; trades: number; equity: number }[];
+}> {
+  const [yearStr, monthStr] = month.split("-");
+  const year = parseInt(yearStr);
+  const mon = parseInt(monthStr);
+
+  const daysInMonth = new Date(year, mon, 0).getDate();
+  const dayKeys: string[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dayKey = `${year}-${String(mon).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    dayKeys.push(dayKey);
+  }
+
+  let engine: any;
+  let initialCapital: number;
+  switch (account) {
+    case "paper": engine = paperEngine; initialCapital = 10000; break;
+    case "paper-v2": engine = paperV2Engine; initialCapital = 10000; break;
+    case "shortlab": engine = shortLabEngine; initialCapital = 1000; break;
+    default: throw new Error(`Unknown account: ${account}`);
+  }
+
+  const allTrades: Trade[] = engine.getState().trades || [];
+
+  const monthStart = new Date(`${month}-01T00:00:00+08:00`).getTime();
+  const lastDay = `${month}-${String(daysInMonth).padStart(2, "0")}`;
+  const monthEnd = new Date(`${lastDay}T23:59:59.999+08:00`).getTime();
+
+  const monthTrades = allTrades.filter((t: Trade) => t.timestamp >= monthStart && t.timestamp <= monthEnd);
+  const closedTrades = monthTrades.filter((t: Trade) => t.action.includes("CLOSE") && t.pnl !== null);
+
+  const wins = closedTrades.filter((t: Trade) => (t.pnl ?? 0) > 0);
+  const losses = closedTrades.filter((t: Trade) => (t.pnl ?? 0) < 0);
+  const totalWin = wins.reduce((sum, t) => sum + (t.pnl ?? 0), 0);
+  const totalLoss = Math.abs(losses.reduce((sum, t) => sum + (t.pnl ?? 0), 0));
+  const totalFees = monthTrades.reduce((sum, t) => sum + t.fee, 0);
+  const totalRealized = closedTrades.reduce((sum, t) => sum + (t.pnl ?? 0), 0);
+
+  const allSnapshots = await db
+    .select()
+    .from(equitySnapshots)
+    .where(
+      and(
+        eq(equitySnapshots.account, account),
+        gte(equitySnapshots.dayKey, dayKeys[0]),
+        lte(equitySnapshots.dayKey, dayKeys[dayKeys.length - 1])
+      )
+    )
+    .orderBy(equitySnapshots.timestamp);
+
+  let startEquity = initialCapital;
+  let endEquity = initialCapital;
+  let maxEquity = initialCapital;
+  let maxDrawdownPct = 0;
+
+  if (allSnapshots.length > 0) {
+    startEquity = allSnapshots[0].equity;
+    endEquity = allSnapshots[allSnapshots.length - 1].equity;
+    for (const snap of allSnapshots) {
+      if (snap.equity > maxEquity) maxEquity = snap.equity;
+      const dd = maxEquity > 0 ? ((maxEquity - snap.equity) / maxEquity) * 100 : 0;
+      if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+    }
+  }
+
+  const returnPct = startEquity > 0 ? ((endEquity - startEquity) / startEquity) * 100 : 0;
+
+  const dailyBreakdown: { day: string; pnl: number; trades: number; equity: number }[] = [];
+  const snapshotsByDay = new Map<string, typeof allSnapshots>();
+  for (const snap of allSnapshots) {
+    const daySnaps = snapshotsByDay.get(snap.dayKey) || [];
+    daySnaps.push(snap);
+    snapshotsByDay.set(snap.dayKey, daySnaps);
+  }
+
+  let tradingDays = 0;
+  for (const dayKey of dayKeys) {
+    const daySnaps = snapshotsByDay.get(dayKey);
+    const dayTrades = monthTrades.filter(t => {
+      const { start, end } = getDayBounds(dayKey);
+      return t.timestamp >= start && t.timestamp <= end;
+    });
+    const dayClosedPnl = dayTrades
+      .filter((t: Trade) => t.action.includes("CLOSE") && t.pnl !== null)
+      .reduce((sum, t) => sum + (t.pnl ?? 0), 0);
+
+    if (daySnaps && daySnaps.length > 0) {
+      tradingDays++;
+      dailyBreakdown.push({
+        day: dayKey,
+        pnl: dayClosedPnl,
+        trades: dayTrades.length,
+        equity: daySnaps[daySnaps.length - 1].equity,
+      });
+    }
+  }
+
+  return {
+    month,
+    account,
+    startEquity,
+    endEquity,
+    returnPct,
+    totalPnl: totalRealized,
+    realizedPnl: totalRealized,
+    fees: totalFees,
+    tradesCount: monthTrades.length,
+    winRate: closedTrades.length > 0 ? wins.length / closedTrades.length : 0,
+    profitFactor: totalLoss > 0 ? totalWin / totalLoss : (totalWin > 0 ? Infinity : 0),
+    avgWin: wins.length > 0 ? totalWin / wins.length : 0,
+    avgLoss: losses.length > 0 ? totalLoss / losses.length : 0,
+    maxDrawdownPct,
+    tradingDays,
+    dailyBreakdown,
+  };
+}
+
+export function getAvailableMonths(): string[] {
+  const months: string[] = [];
+  const now = new Date();
+  for (let i = 0; i < 6; i++) {
+    const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return months;
 }
 
 export async function toggleAutoTrading(account: string): Promise<{ autoEnabled: boolean }> {
