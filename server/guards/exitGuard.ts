@@ -15,7 +15,8 @@ const MAX_EXIT_SLIPPAGE_PCT = 0.50;
 const MIN_TP_DISTANCE_PCT = 0.006;
 const COST_MULTIPLIER = 3;
 const MIN_CLOSE_NOTIONAL = 5;
-const DEFAULT_FEE_RATE = 0.0004;
+const DEFAULT_FEE_RATE = 0.0008;
+const DEFAULT_SLIP_RATE = 0.002;
 
 interface DedupEntry {
   clientOrderId: string;
@@ -147,54 +148,61 @@ export function canOpen(symbol: string, context: OpenContext): { allowed: boolea
   return { allowed: true, reason: "OK" };
 }
 
-export function canClose(positionId: string, symbol: string, actionType: string, context: CloseContext): { allowed: boolean; reason: string } {
+export interface CloseResult {
+  allowed: boolean;
+  reason: string;
+  tpMovePct: number;
+  estimatedCostUsd: number;
+  expectedProfitUsd: number;
+}
+
+export function canClose(positionId: string, symbol: string, actionType: string, context: CloseContext): CloseResult {
   cleanupDedup();
+
+  const notional = context.qty * context.exitPrice;
+  const feeRate = context.feeRate || DEFAULT_FEE_RATE;
+  const slipRate = DEFAULT_SLIP_RATE;
+  const estimatedCostUsd = notional * (feeRate * 2 + slipRate * 2);
+
+  let tpMovePct: number;
+  if (context.side === "LONG") {
+    tpMovePct = ((context.exitPrice - context.entryPrice) / context.entryPrice) * 100;
+  } else {
+    tpMovePct = ((context.entryPrice - context.exitPrice) / context.entryPrice) * 100;
+  }
+
+  const expectedProfitUsd = notional * (tpMovePct / 100);
+
+  const base = { tpMovePct, estimatedCostUsd, expectedProfitUsd };
 
   const clientOrderId = makeClientOrderId(positionId, actionType, context.tpLevel);
 
   if (dedupStore.has(clientOrderId)) {
-    return { allowed: false, reason: `Duplicate blocked: ${clientOrderId}` };
+    return { ...base, allowed: false, reason: `Duplicate blocked: ${clientOrderId}` };
   }
 
   const actionKey = `${positionId}:${actionType}`;
   for (const entry of dedupStore.values()) {
     if (`${entry.positionId}:${entry.action}` === actionKey && Date.now() - entry.ts < DEDUP_TTL_MS) {
-      return { allowed: false, reason: `In-flight action blocked: ${actionKey}` };
+      return { ...base, allowed: false, reason: `In-flight action blocked: ${actionKey}` };
     }
   }
 
-  const notional = context.qty * context.exitPrice;
   if (notional < MIN_CLOSE_NOTIONAL) {
-    return { allowed: false, reason: `Close notional $${notional.toFixed(2)} below minimum $${MIN_CLOSE_NOTIONAL}` };
+    return { ...base, allowed: false, reason: `Close notional $${notional.toFixed(2)} below minimum $${MIN_CLOSE_NOTIONAL}` };
   }
 
   if (actionType.includes("TP1")) {
-    const movePct = context.side === "LONG"
-      ? (context.exitPrice - context.entryPrice) / context.entryPrice
-      : (context.entryPrice - context.exitPrice) / context.entryPrice;
-    if (movePct < MIN_TP_DISTANCE_PCT) {
-      return { allowed: false, reason: `TP1 move ${(movePct * 100).toFixed(3)}% below minimum ${(MIN_TP_DISTANCE_PCT * 100).toFixed(1)}%` };
+    if (tpMovePct < MIN_TP_DISTANCE_PCT * 100) {
+      return { ...base, allowed: false, reason: `TP1 move ${tpMovePct.toFixed(3)}% below minimum ${(MIN_TP_DISTANCE_PCT * 100).toFixed(1)}%` };
     }
   }
 
-  const feeRate = context.feeRate || DEFAULT_FEE_RATE;
-  const openFee = context.qty * context.entryPrice * feeRate;
-  const closeFee = notional * feeRate;
-  const slippageCost = notional * (context.slippagePct || 0.001);
-  const fundingEst = notional * 0.0001;
-  const estimatedCost = openFee + closeFee + slippageCost + fundingEst;
-
-  let expectedProfit: number;
-  if (context.side === "LONG") {
-    expectedProfit = (context.exitPrice - context.entryPrice) * context.qty;
-  } else {
-    expectedProfit = (context.entryPrice - context.exitPrice) * context.qty;
-  }
-
-  if (expectedProfit < COST_MULTIPLIER * estimatedCost) {
+  if (expectedProfitUsd < COST_MULTIPLIER * estimatedCostUsd) {
     return {
+      ...base,
       allowed: false,
-      reason: `Cost gate: profit $${expectedProfit.toFixed(4)} < ${COST_MULTIPLIER}x cost $${estimatedCost.toFixed(4)}`
+      reason: `Cost gate: profit $${expectedProfitUsd.toFixed(4)} < ${COST_MULTIPLIER}x cost $${estimatedCostUsd.toFixed(4)}`
     };
   }
 
@@ -206,7 +214,7 @@ export function canClose(positionId: string, symbol: string, actionType: string,
   });
   saveDedup();
 
-  return { allowed: true, reason: "OK" };
+  return { ...base, allowed: true, reason: "OK" };
 }
 
 export function recordOpenResult(symbol: string, slippagePct: number): void {

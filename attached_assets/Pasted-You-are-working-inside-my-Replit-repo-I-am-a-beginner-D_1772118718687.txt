@@ -1,0 +1,85 @@
+You are working inside my Replit repo. I am a beginner. Do NOT ask me questions. Make reasonable assumptions, implement a working solution end-to-end, and show me what files you changed.
+
+Context:
+- I have a paper trading bot that logs JSONL events to ./logs/trades.jsonl.
+- Current problem: CLOSE_TP1_BLOCKED is happening hundreds of times with “TP1 move 0.000% below minimum 0.6%”.
+- slippagePct is almost always 0.0 and costEstimate/expectedProfit are null.
+- I want the bot to become “log-driven”: every decision is recorded, and guardrails use real entry prices and real costs.
+
+Goal:
+Fix TP1/TP2/Runner exits and guardrails so that:
+1) TP1 move% is computed against ENTRY (not peakHigh), so it is never incorrectly 0%.
+2) Cost-aware gating blocks tiny closes:
+   - expectedProfitUsd >= 3 * estimatedCostUsd
+3) slippagePct is measured (not always 0) for both open and close.
+4) Duplicate OPEN/CLOSE actions are prevented (idempotency).
+5) Logs include entry price/mark and computed metrics so I can “replay/learn”.
+
+Deliverables (must implement):
+A) Position state with entry:
+- Ensure every position has: positionId, symbol, side, entryPrice, entryMark, qty, notionalUsd, openedAt.
+- entryPrice MUST be taken from the OPEN event’s executed price (or simulated fill). If there is no fill callback, use the OPEN price as entry.
+
+B) Fix TP move calculation:
+- For LONG: tpMovePct = ((mark - entryPrice) / entryPrice) * 100
+- For SHORT: tpMovePct = ((entryPrice - mark) / entryPrice) * 100
+- Use tpMovePct for TP1/TP2 gating, not a peakHigh-based move.
+- Minimum TP1 move threshold = 0.6%
+
+C) Cost model (simple but always non-null):
+- feeRate = configurable, default 0.08% per side (0.0008)
+- slipRate = configurable, default 0.20% per side (0.002)
+- estimatedCostUsd = notionalPartialUsd * (feeRate*2 + slipRate*2)
+- expectedProfitUsd = notionalPartialUsd * (tpMovePct/100)   // coarse estimate OK
+- Block close if expectedProfitUsd < 3 * estimatedCostUsd.
+- Log both numbers.
+
+D) Slippage measurement:
+- On OPEN: entrySlippagePct = abs((avgFill - markAtSignal) / markAtSignal) * 100
+- On CLOSE: exitSlippagePct = abs((markAtDecision - avgFill) / markAtDecision) * 100
+- If avgFill isn’t available, approximate slippage using (decisionPrice vs mark).
+- Always log slippagePct with the best available approximation. Never default to 0 unless values are truly equal.
+
+E) Idempotency / de-dup (must stop repeated CLOSE_* in same second):
+- Deterministic clientOrderId:
+  `${positionId}:${actionType}:${tpLevel || "na"}:${Math.floor(Date.now()/5000)}`
+- Maintain an in-memory map AND persist a JSON file in ./logs/dedup.json
+- Block any action if the same (positionId+actionType) is already “in flight” in last 5 seconds.
+- Record BLOCKED events with reason.
+
+F) Exit plan simplification (reduce fragmentation):
+- Max 2 partial exits + runner:
+  TP1 sells 70%, TP2 sells 20%, runner 10%.
+- Enforce MIN_CLOSE_NOTIONAL and MIN_QTY so we never create dust closes.
+- Do not generate repeated tiny CLOSE events.
+
+G) Logging format:
+- Append JSONL to ./logs/trades.jsonl for every action and block.
+- Include at minimum:
+  ts, run_id, symbol, side, positionId, actionType,
+  qty, notionalUsd, partialNotionalUsd,
+  entryPrice, entryMark, price, mark,
+  tpMovePct, expectedProfitUsd, estimatedCostUsd,
+  feeUsd, slippagePct,
+  realizedPnlUsd, unrealizedPnlUsd,
+  reason/mode, and guardDecision (ALLOWED/BLOCKED + reason).
+
+Implementation steps you must follow:
+1) Scan repo to locate where OPEN and CLOSE events are created and where “TP1: touched peak zone” or “CLOSE_TP1_BLOCKED” is logged.
+2) Create these modules if missing:
+   - guards/exitGuard.js (canClose / canOpen / recordResult / dedup)
+   - state/positions.js (position store with entry fields)
+   - utils/cost.js (cost + expected profit helpers)
+   - utils/slippage.js (slippage helpers)
+3) Wire them into the existing strategy WITHOUT changing entry signal logic.
+4) Update any “undefined SIDE” bug so open positions always show LONG/SHORT.
+5) Add `npm run review` that reads ./logs/trades.jsonl and prints:
+   trades counts by actionType, total fees, avg slippage, number of BLOCKED, and duplicate-prevented count.
+
+After changes:
+- Run a short paper simulation or existing test run.
+- Show sample logs demonstrating tpMovePct is non-zero when it should be, cost fields are filled, and duplicate closes are blocked.
+
+Output:
+- List all changed/created files.
+- Provide a brief explanation of what you changed, then stop.

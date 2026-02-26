@@ -648,8 +648,14 @@ class ShortLabEngine {
     recordOpenResult(symbol, slippagePct);
     logTradeEvent({
       symbol, actionType: `OPEN_${mode}`, account: "shortlab",
-      side: "SHORT", positionId: position.id, qty, notional, price: entryPrice,
-      mark: markPrice, fee, slippagePct, realizedPnl: null, unrealizedPnl: 0,
+      side: "SHORT", positionId: position.id, qty, notional,
+      partialNotionalUsd: notional,
+      entryPrice, entryMark: markPrice,
+      price: entryPrice, mark: markPrice, fee,
+      slippagePct: slippagePct * 100, tpMovePct: 0,
+      estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
+      expectedProfitUsd: 0,
+      realizedPnl: null, unrealizedPnl: 0,
       reason, mode, indicators: { ema10: ind.ema10, ema20: ind.ema20, rsi: ind.rsi, dist20: (markPrice - ind.ema20) / ind.ema20 },
       guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
     });
@@ -794,15 +800,22 @@ class ShortLabEngine {
 
     await this.saveTrade(trade);
 
-    recordCloseResult(symbol, position.id, action, pnl, slippagePct);
+    const tpMovePct = ((position.entryPrice - exitPrice) / position.entryPrice) * 100;
+
+    recordCloseResult(symbol, position.id, action, pnl, slippagePct * 100);
     logTradeEvent({
       symbol, actionType: action, account: "shortlab",
       side: "SHORT", positionId: position.id, qty: closingQty,
-      notional, price: exitPrice, mark: markPrice, fee, slippagePct,
+      notional, partialNotionalUsd: notional,
+      entryPrice: position.entryPrice, entryMark: position.entryPrice,
+      price: exitPrice, mark: markPrice, fee,
+      slippagePct: slippagePct * 100, tpMovePct,
+      estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
+      expectedProfitUsd: (position.entryPrice - exitPrice) * closingQty,
       realizedPnl: pnl, unrealizedPnl: position.unrealizedPnl,
       reason, mode: position.entryMode,
       indicators: { ema10: position.exitPlan.ema10, ema20: position.exitPlan.ema20, rsi: 0, dist20: 0 },
-      guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
+      guardrail: { allowed: true, blockedBy: null, costEstimate: notional * (this.settings.feeRate * 2 + 0.002 * 2), expectedProfit: (position.entryPrice - exitPrice) * closingQty },
     });
 
     if (position.qtyRemaining <= 0.00001) {

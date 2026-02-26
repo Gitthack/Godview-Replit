@@ -19,8 +19,14 @@ export interface TradeLogEntry {
   actionType: string;
   qty: number;
   notional: number;
+  partialNotionalUsd: number;
+  entryPrice: number;
+  entryMark: number;
   price: number;
   mark: number;
+  tpMovePct: number;
+  expectedProfitUsd: number;
+  estimatedCostUsd: number;
   fee: number;
   slippagePct: number;
   realizedPnl: number | null;
@@ -60,8 +66,14 @@ export function logTradeEvent(entry: Partial<TradeLogEntry> & { symbol: string; 
     actionType: entry.actionType,
     qty: entry.qty || 0,
     notional: entry.notional || 0,
+    partialNotionalUsd: entry.partialNotionalUsd || entry.notional || 0,
+    entryPrice: entry.entryPrice || 0,
+    entryMark: entry.entryMark || entry.entryPrice || 0,
     price: entry.price || 0,
     mark: entry.mark || 0,
+    tpMovePct: entry.tpMovePct || 0,
+    expectedProfitUsd: entry.expectedProfitUsd || 0,
+    estimatedCostUsd: entry.estimatedCostUsd || 0,
     fee: entry.fee || 0,
     slippagePct: entry.slippagePct || 0,
     realizedPnl: entry.realizedPnl ?? null,
