@@ -1,8 +1,14 @@
 [
   {
-    "clientOrderId": "pos-35:CLOSE_TP1:TP1:354405251",
-    "positionId": "pos-35",
-    "action": "CLOSE_TP1",
-    "ts": 1772026255820
+    "clientOrderId": "pos-42:CLOSE_STALL:STALL:354415312",
+    "positionId": "pos-42",
+    "action": "CLOSE_STALL",
+    "ts": 1772076562391
+  },
+  {
+    "clientOrderId": "pos-43:CLOSE_STALL:STALL:354415312",
+    "positionId": "pos-43",
+    "action": "CLOSE_STALL",
+    "ts": 1772076562418
   }
 ]
