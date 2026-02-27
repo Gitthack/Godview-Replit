@@ -16,7 +16,7 @@ import {
   type BiRegimeInfo,
   type Kline
 } from "@shared/schema";
-import { canOpen, canClose, recordOpenResult, recordCloseResult } from "./guards/exitGuard";
+import { canOpen, tryClose, recordOpenResult, recordCloseResult, computeTpMovePct } from "./guards/exitGuard";
 import { logTradeEvent } from "./guards/tradeLogger";
 
 interface SignalTriggerState {
@@ -765,6 +765,29 @@ class ShortLabEngine {
     const closingQty = Math.min(qty, position.qtyRemaining);
     const estimatedNotional = closingQty * markPrice;
 
+    const guardResult = tryClose(position.id, symbol, action, {
+      symbol, positionId: position.id, action: "CLOSE", tpLevel: action.replace("CLOSE_", ""),
+      entryPrice: position.entryPrice, exitPrice: markPrice, qty: closingQty,
+      feeRate: this.settings.feeRate, side: "SHORT",
+    });
+
+    if (!guardResult.allowed) {
+      console.log(`[SHORTLAB] ${symbol}: ${action} blocked - ${guardResult.reason}`);
+      logTradeEvent({
+        symbol, actionType: `${action}_BLOCKED`, account: "shortlab",
+        reason: guardResult.reason, positionId: position.id,
+        entryPrice: position.entryPrice, entryMark: position.entryPrice,
+        price: markPrice, mark: markPrice, qty: closingQty,
+        partialNotionalUsd: estimatedNotional,
+        tpMovePct: guardResult.tpMovePct, estimatedCostUsd: guardResult.estimatedCostUsd,
+        expectedProfitUsd: guardResult.expectedProfitUsd,
+        side: "SHORT",
+        indicators: { ema10: position.exitPlan.ema10, ema20: position.exitPlan.ema20, rsi: 0, dist20: 0 },
+        guardrail: { allowed: false, blockedBy: guardResult.reason, costEstimate: guardResult.estimatedCostUsd, expectedProfit: guardResult.expectedProfitUsd },
+      });
+      return;
+    }
+
     const { price: exitPrice, slippagePct } = await getExecutionPrice(symbol, "BUY", estimatedNotional, markPrice);
 
     const notional = closingQty * exitPrice;
@@ -791,7 +814,7 @@ class ShortLabEngine {
       notional,
       fee,
       pnl,
-      reason: `${reason} | slippage=${(slippagePct * 100).toFixed(3)}%`,
+      reason: `${reason} | slippage=${slippagePct.toFixed(3)}%`,
     };
     this.trades.push(trade);
 
@@ -800,16 +823,16 @@ class ShortLabEngine {
 
     await this.saveTrade(trade);
 
-    const tpMovePct = ((position.entryPrice - exitPrice) / position.entryPrice) * 100;
+    const tpMovePct = computeTpMovePct(position.entryPrice, exitPrice, "SHORT");
 
-    recordCloseResult(symbol, position.id, action, pnl, slippagePct * 100);
+    recordCloseResult(symbol, position.id, action, pnl, slippagePct);
     logTradeEvent({
       symbol, actionType: action, account: "shortlab",
       side: "SHORT", positionId: position.id, qty: closingQty,
       notional, partialNotionalUsd: notional,
       entryPrice: position.entryPrice, entryMark: position.entryPrice,
       price: exitPrice, mark: markPrice, fee,
-      slippagePct: slippagePct * 100, tpMovePct,
+      slippagePct, tpMovePct,
       estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: (position.entryPrice - exitPrice) * closingQty,
       realizedPnl: pnl, unrealizedPnl: position.unrealizedPnl,
@@ -821,10 +844,10 @@ class ShortLabEngine {
     if (position.qtyRemaining <= 0.00001) {
       this.positions.delete(symbol);
       await db.delete(shortLabPositions).where(eq(shortLabPositions.symbol, symbol));
-      console.log(`[SHORTLAB] CLOSED ${symbol} | ${action} | PnL=$${pnl.toFixed(2)}`);
+      console.log(`[SHORTLAB] CLOSED ${symbol} | ${action} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
     } else {
       await this.savePosition(position);
-      console.log(`[SHORTLAB] PARTIAL CLOSE ${symbol} | ${action} | qty=${closingQty.toFixed(4)} | PnL=$${pnl.toFixed(2)}`);
+      console.log(`[SHORTLAB] PARTIAL ${symbol} | ${action} | qty=${closingQty.toFixed(4)} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
     }
 
     this.scheduleSave();

@@ -12,7 +12,7 @@ const BLACKLIST_DUP_CLOSE_MS = 24 * 60 * 60 * 1000;
 const COOLDOWN_LOSS_MS = 30 * 60 * 1000;
 const MAX_ENTRY_SLIPPAGE_PCT = 0.30;
 const MAX_EXIT_SLIPPAGE_PCT = 0.50;
-const MIN_TP_DISTANCE_PCT = 0.006;
+export const MIN_TP1_MOVE_PCT = 0.6;
 const COST_MULTIPLIER = 3;
 const MIN_CLOSE_NOTIONAL = 5;
 const DEFAULT_FEE_RATE = 0.0008;
@@ -105,9 +105,9 @@ function cleanupDedup(): void {
   }
 }
 
-function makeClientOrderId(positionId: string, action: string, tpLevel: string): string {
+function makeExitClientOrderId(positionId: string): string {
   const bucket = Math.floor(Date.now() / DEDUP_TTL_MS);
-  return `${positionId}:${action}:${tpLevel}:${bucket}`;
+  return `${positionId}:EXIT:${bucket}`;
 }
 
 loadBlacklist();
@@ -156,7 +156,16 @@ export interface CloseResult {
   expectedProfitUsd: number;
 }
 
-export function canClose(positionId: string, symbol: string, actionType: string, context: CloseContext): CloseResult {
+export function computeTpMovePct(entryPrice: number, exitPrice: number, side: "LONG" | "SHORT"): number {
+  if (entryPrice <= 0) return 0;
+  if (side === "LONG") {
+    return ((exitPrice - entryPrice) / entryPrice) * 100;
+  } else {
+    return ((entryPrice - exitPrice) / entryPrice) * 100;
+  }
+}
+
+export function tryClose(positionId: string, symbol: string, actionType: string, context: CloseContext): CloseResult {
   cleanupDedup();
 
   const notional = context.qty * context.exitPrice;
@@ -164,27 +173,20 @@ export function canClose(positionId: string, symbol: string, actionType: string,
   const slipRate = DEFAULT_SLIP_RATE;
   const estimatedCostUsd = notional * (feeRate * 2 + slipRate * 2);
 
-  let tpMovePct: number;
-  if (context.side === "LONG") {
-    tpMovePct = ((context.exitPrice - context.entryPrice) / context.entryPrice) * 100;
-  } else {
-    tpMovePct = ((context.entryPrice - context.exitPrice) / context.entryPrice) * 100;
-  }
-
+  const tpMovePct = computeTpMovePct(context.entryPrice, context.exitPrice, context.side);
   const expectedProfitUsd = notional * (tpMovePct / 100);
 
   const base = { tpMovePct, estimatedCostUsd, expectedProfitUsd };
 
-  const clientOrderId = makeClientOrderId(positionId, actionType, context.tpLevel);
+  const clientOrderId = makeExitClientOrderId(positionId);
 
   if (dedupStore.has(clientOrderId)) {
-    return { ...base, allowed: false, reason: `Duplicate blocked: ${clientOrderId}` };
+    return { ...base, allowed: false, reason: `Dedup EXIT blocked: ${clientOrderId}` };
   }
 
-  const actionKey = `${positionId}:${actionType}`;
   for (const entry of dedupStore.values()) {
-    if (`${entry.positionId}:${entry.action}` === actionKey && Date.now() - entry.ts < DEDUP_TTL_MS) {
-      return { ...base, allowed: false, reason: `In-flight action blocked: ${actionKey}` };
+    if (entry.positionId === positionId && entry.action === "EXIT" && Date.now() - entry.ts < DEDUP_TTL_MS) {
+      return { ...base, allowed: false, reason: `In-flight EXIT blocked for position ${positionId}` };
     }
   }
 
@@ -192,30 +194,28 @@ export function canClose(positionId: string, symbol: string, actionType: string,
     return { ...base, allowed: false, reason: `Close notional $${notional.toFixed(2)} below minimum $${MIN_CLOSE_NOTIONAL}` };
   }
 
-  if (actionType.includes("TP1")) {
-    if (tpMovePct < MIN_TP_DISTANCE_PCT * 100) {
-      return { ...base, allowed: false, reason: `TP1 move ${tpMovePct.toFixed(3)}% below minimum ${(MIN_TP_DISTANCE_PCT * 100).toFixed(1)}%` };
+  if (expectedProfitUsd > 0 && expectedProfitUsd < COST_MULTIPLIER * estimatedCostUsd) {
+    if (actionType.includes("TP1") || actionType.includes("TP2") || actionType.includes("STALL")) {
+      return {
+        ...base,
+        allowed: false,
+        reason: `Cost gate: profit $${expectedProfitUsd.toFixed(4)} < ${COST_MULTIPLIER}x cost $${estimatedCostUsd.toFixed(4)}`
+      };
     }
-  }
-
-  if (expectedProfitUsd < COST_MULTIPLIER * estimatedCostUsd) {
-    return {
-      ...base,
-      allowed: false,
-      reason: `Cost gate: profit $${expectedProfitUsd.toFixed(4)} < ${COST_MULTIPLIER}x cost $${estimatedCostUsd.toFixed(4)}`
-    };
   }
 
   dedupStore.set(clientOrderId, {
     clientOrderId,
     positionId,
-    action: actionType,
+    action: "EXIT",
     ts: Date.now(),
   });
   saveDedup();
 
   return { ...base, allowed: true, reason: "OK" };
 }
+
+export const canClose = tryClose;
 
 export function recordOpenResult(symbol: string, slippagePct: number): void {
   if (Math.abs(slippagePct) > MAX_ENTRY_SLIPPAGE_PCT) {
@@ -234,12 +234,12 @@ export function recordCloseResult(symbol: string, positionId: string, actionType
   if (Math.abs(slippagePct) > MAX_EXIT_SLIPPAGE_PCT) {
     blacklist.set(symbol, {
       symbol,
-      reason: `Exit slippage ${(slippagePct * 100).toFixed(3)}% > ${MAX_EXIT_SLIPPAGE_PCT}%`,
+      reason: `Exit slippage ${slippagePct.toFixed(3)}% > ${MAX_EXIT_SLIPPAGE_PCT}%`,
       expiresAt: Date.now() + BLACKLIST_EXIT_SLIPPAGE_MS,
       createdAt: Date.now(),
     });
     saveBlacklist();
-    console.warn(`[GUARD] Blacklisted ${symbol}: exit slippage ${(slippagePct * 100).toFixed(3)}%`);
+    console.warn(`[GUARD] Blacklisted ${symbol}: exit slippage ${slippagePct.toFixed(3)}%`);
   }
 
   if (pnl < 0) {

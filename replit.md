@@ -33,15 +33,20 @@ Sophisticated exit strategies with cost-aware gates, including:
 -   Dynamic stop-loss.
 -   Minimum close notional to prevent dust trades.
 
-### Exit Guard System
-Shared guardrails for paper trading, ensuring:
--   **Idempotency/Dedup**: Prevents duplicate close events.
--   **Cost-Aware Gate**: Blocks unprofitable partial closes.
--   **Slippage Guard**: Triggers symbol blacklisting for excessive slippage.
--   **Cooldown**: Implements a cooldown period after losing trades.
+### Exit Guard System (`server/guards/exitGuard.ts`)
+Shared guardrails for paper trading (InTeL v2 + Short Lab only), ensuring:
+-   **Unified Dedup**: Single `tryClose()` function for ALL close paths. Dedup key is `${positionId}:EXIT:${5s_bucket}` — any close attempt locks the position for 5s regardless of action type (TP1, TP2, STOP, RUNNER, OVERHEAT, TIME).
+-   **TP1 Pre-Check**: `tpMovePct` is computed before calling guard. If < `MIN_TP1_MOVE_PCT` (0.6%), TP1 is skipped entirely (no guard call, no log spam). Throttled debug log every 5 minutes.
+-   **Entry Missing Guard**: If `entryPrice <= 0`, all partial exits are blocked for the position.
+-   **Cost-Aware Gate**: Blocks unprofitable partial closes (profit < 3x estimated cost). Only applies to TP1/TP2/STALL actions.
+-   **Slippage Guard**: Triggers symbol blacklisting (48h) for excessive slippage (entry >0.30%, exit >0.50%).
+-   **Cooldown**: 30-minute cooldown after losing trades.
 
-### Structured Trade Logging
-All trade events are logged with detailed fields for review and analysis.
+### Slippage Measurement
+Paper-V2 now uses `getExecutionPrice()` from `server/binance.ts` for all opens/closes, producing real slippage from order book simulation. Both `closePositionPartial` and `closePositionFull` take a `decisionPrice` (mark at time of decision) and compute `fillPrice` via order book, logging both.
+
+### Structured Trade Logging (`server/guards/tradeLogger.ts`)
+All trade events are logged to `logs/trades.jsonl` with fields including: `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice).
 
 ### Data Refresh Strategy
 Aggressive caching and polling for market data, with varying refresh rates for top movers, klines, mark prices, and signals.

@@ -27,8 +27,9 @@ import {
   checkEntryFilter, 
   checkContinuationRetest 
 } from "./strategy";
-import { canOpen, canClose, recordOpenResult, recordCloseResult, recordDuplicateClose, isBlacklisted, type CloseResult } from "./guards/exitGuard";
+import { canOpen, tryClose, recordOpenResult, recordCloseResult, recordDuplicateClose, isBlacklisted, computeTpMovePct, MIN_TP1_MOVE_PCT, type CloseResult } from "./guards/exitGuard";
 import { logTradeEvent } from "./guards/tradeLogger";
+import { getExecutionPrice } from "./binance";
 
 interface SignalTriggerState {
   lastTriggeredAt: number;
@@ -385,6 +386,15 @@ class PaperV2TradingEngine {
     const existingPosition = this.positions.get(symbol);
 
     if (signalColor === "RED" && existingPosition) {
+      const overheatGuard = tryClose(existingPosition.id, symbol, "CLOSE_OVERHEAT", {
+        symbol, positionId: existingPosition.id, action: "CLOSE_FULL", tpLevel: "OVERHEAT",
+        entryPrice: existingPosition.entryPrice, exitPrice: currentPrice, qty: existingPosition.qtyRemaining,
+        feeRate: this.settings.feeRate, side: "LONG",
+      });
+      if (!overheatGuard.allowed) {
+        console.log(`[PAPER-V2] ${symbol}: OVERHEAT blocked by dedup - ${overheatGuard.reason}`);
+        return;
+      }
       await this.closePositionFull(symbol, currentPrice, "Overheat signal - forced exit (RED)");
       return;
     }
@@ -574,6 +584,15 @@ class PaperV2TradingEngine {
     const indicators = { ema10, ema20, rsi: 0, dist20: ema20 > 0 ? (currentPrice - ema20) / ema20 : 0 };
 
     if (currentPrice <= position.stopLossPrice) {
+      const slGuard = tryClose(position.id, symbol, "CLOSE_STOP", {
+        symbol, positionId: position.id, action: "CLOSE_FULL", tpLevel: "STOP",
+        entryPrice: position.entryPrice, exitPrice: position.stopLossPrice, qty: position.qtyRemaining,
+        feeRate: this.settings.feeRate, side: "LONG",
+      });
+      if (!slGuard.allowed) {
+        console.log(`[PAPER-V2] ${symbol}: STOP blocked by dedup - ${slGuard.reason}`);
+        return;
+      }
       await this.closePositionFull(symbol, position.stopLossPrice, 
         `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)}`, indicators);
       return;
@@ -586,40 +605,53 @@ class PaperV2TradingEngine {
       const sellQty = position.qtyRemaining * ep.tp1SellPct;
       const sellNotional = sellQty * currentPrice;
       if (sellQty >= ep.minQty && sellNotional >= PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
-        const guardResult = canClose(position.id, symbol, "CLOSE_TP1", {
-          symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "TP1",
-          entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
-          feeRate: this.settings.feeRate, side: "LONG",
-        });
-        if (!guardResult.allowed) {
-          const throttleKey = `${position.id}:TP1`;
+        const tpMovePct = computeTpMovePct(position.entryPrice, currentPrice, "LONG");
+        if (position.entryPrice <= 0 || tpMovePct < MIN_TP1_MOVE_PCT) {
+          const throttleKey = `${position.id}:TP1_SKIP`;
           const lastLogged = this.blockedLogThrottle.get(throttleKey) || 0;
-          if (Date.now() - lastLogged > 60000) {
-            console.log(`[PAPER-V2] ${symbol}: TP1 blocked - ${guardResult.reason}`);
-            logTradeEvent({
-              symbol, actionType: "CLOSE_TP1_BLOCKED", account: "paper-v2",
-              reason: guardResult.reason, positionId: position.id,
-              entryPrice: position.entryPrice, entryMark: position.entryPrice,
-              price: currentPrice, mark: currentPrice, qty: sellQty,
-              partialNotionalUsd: sellNotional,
-              tpMovePct: guardResult.tpMovePct, estimatedCostUsd: guardResult.estimatedCostUsd,
-              expectedProfitUsd: guardResult.expectedProfitUsd,
-              indicators,
-              guardrail: { allowed: false, blockedBy: guardResult.reason, costEstimate: guardResult.estimatedCostUsd, expectedProfit: guardResult.expectedProfitUsd },
-            });
+          if (Date.now() - lastLogged > 300000) {
+            const skipReason = position.entryPrice <= 0
+              ? "entry_missing: no entryPrice, blocking partial exits"
+              : `TP1 move ${tpMovePct.toFixed(3)}% < min ${MIN_TP1_MOVE_PCT}%`;
+            console.log(`[PAPER-V2] ${symbol}: TP1 skipped - ${skipReason}`);
             this.blockedLogThrottle.set(throttleKey, Date.now());
           }
         } else {
-          await this.closePositionPartial(symbol, currentPrice, sellQty,
-            `TP1: touched peak zone. mark=${currentPrice.toFixed(6)} >= peakHigh*(1-${ep.peakZoneBuffer*100}%)=${peakZoneThreshold.toFixed(6)}, peakHigh=${peakHigh.toFixed(6)}`,
-            "TP1", indicators, guardResult);
-          state.tp1Done = true;
-          state.runnerMode = true;
-          state.peakZonePrice = peakHigh;
-          state.peakZoneTime = candleTime;
-          state.lastActionCandleTime = candleTime;
-          await this.savePosition(position);
-          return;
+          const guardResult = tryClose(position.id, symbol, "CLOSE_TP1", {
+            symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "TP1",
+            entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
+            feeRate: this.settings.feeRate, side: "LONG",
+          });
+          if (!guardResult.allowed) {
+            const throttleKey = `${position.id}:TP1`;
+            const lastLogged = this.blockedLogThrottle.get(throttleKey) || 0;
+            if (Date.now() - lastLogged > 60000) {
+              console.log(`[PAPER-V2] ${symbol}: TP1 blocked - ${guardResult.reason}`);
+              logTradeEvent({
+                symbol, actionType: "CLOSE_TP1_BLOCKED", account: "paper-v2",
+                reason: guardResult.reason, positionId: position.id,
+                entryPrice: position.entryPrice, entryMark: position.entryPrice,
+                price: currentPrice, mark: currentPrice, qty: sellQty,
+                partialNotionalUsd: sellNotional,
+                tpMovePct: guardResult.tpMovePct, estimatedCostUsd: guardResult.estimatedCostUsd,
+                expectedProfitUsd: guardResult.expectedProfitUsd,
+                indicators,
+                guardrail: { allowed: false, blockedBy: guardResult.reason, costEstimate: guardResult.estimatedCostUsd, expectedProfit: guardResult.expectedProfitUsd },
+              });
+              this.blockedLogThrottle.set(throttleKey, Date.now());
+            }
+          } else {
+            await this.closePositionPartial(symbol, currentPrice, sellQty,
+              `TP1: touched peak zone. mark=${currentPrice.toFixed(6)} >= peakHigh*(1-${ep.peakZoneBuffer*100}%)=${peakZoneThreshold.toFixed(6)}, peakHigh=${peakHigh.toFixed(6)}`,
+              "TP1", indicators, guardResult);
+            state.tp1Done = true;
+            state.runnerMode = true;
+            state.peakZonePrice = peakHigh;
+            state.peakZoneTime = candleTime;
+            state.lastActionCandleTime = candleTime;
+            await this.savePosition(position);
+            return;
+          }
         }
       }
     }
@@ -636,7 +668,7 @@ class PaperV2TradingEngine {
       const sellNotional = sellQty * currentPrice;
       const recentClosesStr = state.recentCloses.slice(-ep.stallBars).map(c => c.toFixed(4)).join(", ");
       if (sellQty >= ep.minQty && sellNotional >= PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
-        const guardResult = canClose(position.id, symbol, "CLOSE_STALL", {
+        const guardResult = tryClose(position.id, symbol, "CLOSE_STALL", {
           symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "STALL",
           entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
           feeRate: this.settings.feeRate, side: "LONG",
@@ -677,7 +709,7 @@ class PaperV2TradingEngine {
           const sellQty = position.qtyRemaining * ep.tp2SellPct;
           const sellNotional = sellQty * currentPrice;
           if (sellQty >= ep.minQty && sellNotional >= PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
-            const guardResult = canClose(position.id, symbol, "CLOSE_TP2", {
+            const guardResult = tryClose(position.id, symbol, "CLOSE_TP2", {
               symbol, positionId: position.id, action: "CLOSE_PARTIAL", tpLevel: "TP2",
               entryPrice: position.entryPrice, exitPrice: currentPrice, qty: sellQty,
               feeRate: this.settings.feeRate, side: "LONG",
@@ -703,7 +735,18 @@ class PaperV2TradingEngine {
     }
 
     if (state.runnerMode && position.qtyRemaining > 0) {
+      const runnerGuard = (reason: string) => tryClose(position.id, symbol, "CLOSE_RUNNER", {
+        symbol, positionId: position.id, action: "CLOSE_FULL", tpLevel: "RUNNER",
+        entryPrice: position.entryPrice, exitPrice: currentPrice, qty: position.qtyRemaining,
+        feeRate: this.settings.feeRate, side: "LONG",
+      });
+
       if (lastClose < ema20) {
+        const guard = runnerGuard("EMA20");
+        if (!guard.allowed) {
+          console.log(`[PAPER-V2] ${symbol}: RUNNER blocked by dedup - ${guard.reason}`);
+          return;
+        }
         await this.closePositionFull(symbol, currentPrice,
           `RUNNER: close < EMA20 hard exit. close=${lastClose.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, indicators);
         return;
@@ -716,6 +759,11 @@ class PaperV2TradingEngine {
           if (klines[i].close < ema10) confirmCount++;
         }
         if (confirmCount >= confirmBars) {
+          const guard = runnerGuard("EMA10");
+          if (!guard.allowed) {
+            console.log(`[PAPER-V2] ${symbol}: RUNNER blocked by dedup - ${guard.reason}`);
+            return;
+          }
           await this.closePositionFull(symbol, currentPrice,
             `RUNNER: close < EMA10 confirmed (${confirmCount}/${confirmBars} bars). close=${lastClose.toFixed(6)}, EMA10=${ema10.toFixed(6)}`, indicators);
           return;
@@ -849,26 +897,26 @@ class PaperV2TradingEngine {
     console.log(`[PAPER-V2] Opened ${symbol}: qty=${qty.toFixed(6)}, entry=${entryPrice.toFixed(6)}, capital=$${capitalForTrade.toFixed(2)}`);
   }
 
-  private async closePositionPartial(symbol: string, exitPrice: number, sellQty: number, reason: string, tpLevel: string = "", indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }, guardResult?: CloseResult): Promise<void> {
+  private async closePositionPartial(symbol: string, decisionPrice: number, sellQty: number, reason: string, tpLevel: string = "", indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }, guardResult?: CloseResult): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
 
     const actualSellQty = Math.min(sellQty, position.qtyRemaining);
     if (actualSellQty <= 0) return;
 
-    const closeNotional = actualSellQty * exitPrice;
-    if (closeNotional < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
-      console.log(`[PAPER-V2] ${symbol}: Partial close skipped - notional $${closeNotional.toFixed(2)} below min $${PaperV2TradingEngine.MIN_CLOSE_NOTIONAL}`);
+    const estimatedNotional = actualSellQty * decisionPrice;
+    if (estimatedNotional < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+      console.log(`[PAPER-V2] ${symbol}: Partial close skipped - notional $${estimatedNotional.toFixed(2)} below min $${PaperV2TradingEngine.MIN_CLOSE_NOTIONAL}`);
       return;
     }
 
-    const pnl = (exitPrice - position.entryPrice) * actualSellQty;
-    const fee = actualSellQty * exitPrice * this.settings.feeRate;
-    const netPnl = pnl - fee;
+    const { price: fillPrice, slippagePct: rawSlippage } = await getExecutionPrice(symbol, "SELL", estimatedNotional, decisionPrice);
+    const slippagePct = rawSlippage;
 
-    const slippagePct = position.markPrice > 0
-      ? Math.abs((exitPrice - position.markPrice) / position.markPrice) * 100
-      : 0;
+    const closeNotional = actualSellQty * fillPrice;
+    const pnl = (fillPrice - position.entryPrice) * actualSellQty;
+    const fee = closeNotional * this.settings.feeRate;
+    const netPnl = pnl - fee;
 
     const proportionSold = actualSellQty / position.qty;
     const marginReleased = (position.notional / position.leverage) * proportionSold;
@@ -883,12 +931,12 @@ class PaperV2TradingEngine {
       timestamp: Date.now(),
       symbol,
       action: "CLOSE_PARTIAL",
-      price: exitPrice,
+      price: fillPrice,
       qty: actualSellQty,
       notional: closeNotional,
       fee,
       pnl: netPnl,
-      reason,
+      reason: `${reason} | slip=${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
@@ -902,9 +950,9 @@ class PaperV2TradingEngine {
       side: "LONG", positionId: position.id, qty: actualSellQty,
       notional: closeNotional, partialNotionalUsd: closeNotional,
       entryPrice: position.entryPrice, entryMark: position.entryPrice,
-      price: exitPrice, mark: position.markPrice, fee,
+      price: fillPrice, mark: decisionPrice, fee,
       slippagePct,
-      tpMovePct: guardResult?.tpMovePct || (((exitPrice - position.entryPrice) / position.entryPrice) * 100),
+      tpMovePct: guardResult?.tpMovePct || computeTpMovePct(position.entryPrice, fillPrice, "LONG"),
       estimatedCostUsd: guardResult?.estimatedCostUsd || 0,
       expectedProfitUsd: guardResult?.expectedProfitUsd || pnl,
       realizedPnl: netPnl, unrealizedPnl: position.unrealizedPnl,
@@ -917,14 +965,14 @@ class PaperV2TradingEngine {
       },
     });
 
-    console.log(`[PAPER-V2] Partial close ${symbol}: qty=${actualSellQty.toFixed(6)}, price=${exitPrice.toFixed(6)}, pnl=${netPnl.toFixed(2)}, reason=${reason.substring(0, 50)}...`);
+    console.log(`[PAPER-V2] Partial close ${symbol}: qty=${actualSellQty.toFixed(6)}, decisionMark=${decisionPrice.toFixed(6)}, fillPrice=${fillPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, pnl=${netPnl.toFixed(2)}`);
 
-    if (position.qtyRemaining <= this.settings.exitPlan.minQty || position.qtyRemaining * exitPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
-      await this.closePositionFull(symbol, exitPrice, "Remaining qty/notional below minimum - full exit", indicators);
+    if (position.qtyRemaining <= this.settings.exitPlan.minQty || position.qtyRemaining * fillPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+      await this.closePositionFull(symbol, fillPrice, "Remaining qty/notional below minimum - full exit", indicators);
     }
   }
 
-  private async closePositionFull(symbol: string, exitPrice: number, reason: string, indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }): Promise<void> {
+  private async closePositionFull(symbol: string, decisionPrice: number, reason: string, indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
 
@@ -935,16 +983,15 @@ class PaperV2TradingEngine {
       return;
     }
 
-    const pnl = (exitPrice - position.entryPrice) * remainingQty;
-    const fee = remainingQty * exitPrice * this.settings.feeRate;
+    const estimatedNotional = remainingQty * decisionPrice;
+    const { price: fillPrice, slippagePct } = await getExecutionPrice(symbol, "SELL", estimatedNotional, decisionPrice);
+
+    const closeNotional = remainingQty * fillPrice;
+    const pnl = (fillPrice - position.entryPrice) * remainingQty;
+    const fee = closeNotional * this.settings.feeRate;
     const netPnl = pnl - fee;
 
-    const slippagePct = position.markPrice > 0
-      ? Math.abs((exitPrice - position.markPrice) / position.markPrice) * 100
-      : 0;
-
-    const closeNotional = remainingQty * exitPrice;
-    const tpMovePct = ((exitPrice - position.entryPrice) / position.entryPrice) * 100;
+    const tpMovePct = computeTpMovePct(position.entryPrice, fillPrice, "LONG");
 
     const proportionRemaining = remainingQty / position.qty;
     const marginReleased = (position.notional / position.leverage) * proportionRemaining;
@@ -954,7 +1001,7 @@ class PaperV2TradingEngine {
 
     this.totalClosedTrades++;
     
-    const totalPnl = (exitPrice - position.entryPrice) * position.qty;
+    const totalPnl = (fillPrice - position.entryPrice) * position.qty;
     if (totalPnl > 0) this.winningTrades++;
 
     const trade: Trade = {
@@ -962,12 +1009,12 @@ class PaperV2TradingEngine {
       timestamp: Date.now(),
       symbol,
       action: "CLOSE",
-      price: exitPrice,
+      price: fillPrice,
       qty: remainingQty,
       notional: closeNotional,
       fee,
       pnl: netPnl,
-      reason,
+      reason: `${reason} | slip=${slippagePct.toFixed(3)}%`,
     };
 
     this.trades.push(trade);
@@ -978,7 +1025,7 @@ class PaperV2TradingEngine {
       side: "LONG", positionId: position.id, qty: remainingQty,
       notional: closeNotional, partialNotionalUsd: closeNotional,
       entryPrice: position.entryPrice, entryMark: position.entryPrice,
-      price: exitPrice, mark: position.markPrice, fee,
+      price: fillPrice, mark: decisionPrice, fee,
       slippagePct, tpMovePct,
       estimatedCostUsd: closeNotional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: pnl,
@@ -995,7 +1042,7 @@ class PaperV2TradingEngine {
     await this.saveTrade(trade);
     this.scheduleSave();
     
-    console.log(`[PAPER-V2] Full close ${symbol}: qty=${remainingQty.toFixed(6)}, price=${exitPrice.toFixed(6)}, pnl=${netPnl.toFixed(2)}, reason=${reason.substring(0, 50)}...`);
+    console.log(`[PAPER-V2] Full close ${symbol}: qty=${remainingQty.toFixed(6)}, decisionMark=${decisionPrice.toFixed(6)}, fillPrice=${fillPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, pnl=${netPnl.toFixed(2)}`);
   }
 
   async updateMarkPrices(prices: Map<string, string>): Promise<void> {
