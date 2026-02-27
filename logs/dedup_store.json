@@ -1,8 +1,8 @@
 [
   {
-    "clientOrderId": "pos-47:CLOSE_TP1:TP1:354430245",
-    "positionId": "pos-47",
-    "action": "CLOSE_TP1",
-    "ts": 1772151226585
+    "clientOrderId": "pos-test-1:EXIT:354431526",
+    "positionId": "pos-test-1",
+    "action": "EXIT",
+    "ts": 1772157634303
   }
 ]

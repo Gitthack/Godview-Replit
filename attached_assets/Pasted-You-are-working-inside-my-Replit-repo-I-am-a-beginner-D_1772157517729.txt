@@ -1,0 +1,65 @@
+You are working inside my Replit repo. I am a beginner. Do NOT ask me questions. Implement a SAFE test harness that force-triggers the critical paths (dedup, slippage, TP1 precheck) without waiting for market conditions and without risking real orders.
+
+Goal:
+Verify at runtime (with console output + JSONL logs) that:
+1) Unified EXIT dedup (positionId:EXIT:bucket) blocks duplicate closes within 5 seconds.
+2) Paper-V2 slippage measurement produces non-zero slippage (decisionPrice vs fillPrice).
+3) TP1 precheck skips TP1 when tpMovePct < 0.6% and attempts TP1 when tpMovePct >= 0.6% (without spamming logs).
+
+Constraints:
+- Do NOT change strategy logic permanently.
+- Add tests behind environment flags ONLY.
+- Default behavior unchanged when flags are not set.
+- No real trading. Use paper/sim only.
+
+Deliverables:
+A) Add a new file: `server/tests/guardHarness.ts` (or .js if the repo is JS) that:
+   - Loads/creates a dummy in-memory position with:
+     positionId="pos-test-1", symbol="BTCUSDT", side="LONG", entryPrice=100, entryMark=100, qty=0.1, notionalUsd=1000
+   - Calls the shared close router `tryClose()` twice back-to-back with the same position:
+     tryClose(pos, "TEST_DUP_1", "CLOSE_TEST")
+     tryClose(pos, "TEST_DUP_2", "CLOSE_TEST")
+   - Prints:
+     [HARNESS_DEDUP] first=ALLOWED second=BLOCKED blockedBy=dedup dedupKey=...
+   - Writes a single JSONL event for each attempt (ALLOWED/BLOCKED) using the existing tradeLogger.
+
+B) Slippage dry-run:
+   - In the harness, call the Paper-V2 `getExecutionPrice()` with:
+     decisionPrice=mark (e.g., 100)
+     compute fillPrice from orderbook simulation
+     slippagePct = abs((fillPrice-decisionPrice)/decisionPrice)*100
+   - Print:
+     [HARNESS_SLIP] decision=... fill=... slip=...%
+   - Assert/print if slip==0 then print WARNING that orderbook sim is returning same price.
+
+C) TP1 precheck simulation:
+   - Implement a helper `computeTpMovePct(entryPrice, mark, side)` (use the repo’s existing one if present).
+   - Simulate two cases:
+     Case1: mark=100.2 -> tpMovePct=0.2% (below 0.6) => should SKIP TP1 (no canClose call)
+     Case2: mark=101.0 -> tpMovePct=1.0% (>=0.6) => should ATTEMPT TP1 by calling tryClose once
+   - Print:
+     [HARNESS_TP1] case1 SKIP move=...
+     [HARNESS_TP1] case2 ATTEMPT move=... result=ALLOWED/BLOCKED
+
+D) Wiring:
+   - Add an env-flag entrypoint so I can run:
+     `GUARD_HARNESS=1 pnpm dev`
+     or `GUARD_HARNESS=1 node server/tests/guardHarness.ts`
+   - If the app uses a single server entrypoint, add:
+     if (process.env.GUARD_HARNESS==="1") runHarnessAndExit()
+     else normal startup
+
+E) Keep logs clean:
+   - Do NOT spam logs; only output a few lines per harness run.
+   - Any JSONL written by harness should have actionType prefixed with "HARNESS_" so it’s easy to filter.
+
+Implementation steps:
+1) Locate tryClose(), exitGuard, and tradeLogger modules and import them into guardHarness.
+2) Locate Paper-V2 getExecutionPrice() (or equivalent) and import it.
+3) Implement harness with deterministic values and short output.
+4) Show me the exact command(s) to run the harness in Replit and a sample expected output.
+
+Output:
+- List changed files.
+- Paste the exact run commands.
+- Paste sample console output format.
