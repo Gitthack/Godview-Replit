@@ -79,6 +79,14 @@ Three layers of protection against corrupt P&L:
 2.  **Smart Fallback Generator**: Prioritizes cached real data for mock generation.
 3.  **Price Sanity Checks**: Rejects excessively divergent mark prices in paper trading.
 
+### Telegram Notifications (`server/telegram.ts`, `server/notify.ts`)
+Open-position alerts sent to Telegram when paper-v2 or Short Lab opens a new trade.
+-   **Client**: `server/telegram.ts` — `sendTelegramMessage(text)` using built-in `fetch`, HTML parse mode.
+-   **Service**: `server/notify.ts` — `notifyOpenPosition(payload)` with 24h in-memory dedup (keyed by tradeId or composite key), exponential-backoff retry (3 attempts: 0.5s/1s/2s), and configurable via env vars.
+-   **Hooks**: Called at end of `openPosition()` in `server/paper-v2.ts` and `server/shortlab.ts`. Failures are caught and never crash the main flow.
+-   **Debug**: `POST /debug/notify-open` endpoint for manual testing (only when `TELEGRAM_ENABLED=true`).
+-   **Env Vars**: `TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN` (secret), `TELEGRAM_CHAT_ID`, `TELEGRAM_PREFIX`, `TELEGRAM_NOTIFY_OPEN`, `TELEGRAM_NOTIFY_CLOSE`.
+
 ### Build System
 -   **Development**: `tsx` with Vite.
 -   **Production**: Custom build script using esbuild (server) and Vite (client).
