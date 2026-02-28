@@ -1,0 +1,65 @@
+你现在在一个已存在的 Replit 项目里开发一个“开仓提醒”能力：当模拟器发生开仓事件（例如策略=intel，version=v2，side=short / long）时，自动发 Telegram 消息到我的 TG bot，信息必须清晰可读，且避免重复发送。实现要安全（token 放 secrets），要可配置（可开关、可切换 chat id），要可测试。
+
+【目标】
+1) 任何“开仓”事件：从 flat -> open（或 positionSize=0 -> 非0）的一瞬间，触发 Telegram 通知
+2) 通知内容要包含：策略名(strategy)、版本(version)、方向(side)、标的(symbol)、开仓价(entryPrice)、数量(size)、时间(timestamp, ISO)、触发原因/信号(signal/intel label)、模拟器 runId 或 tradeId（用于排查）
+3) 防重复：同一个 tradeId/runId 的开仓消息只发送一次；若短时间内多次触发相同开仓（例如 UI 重渲染、重复回调）也不能重复发
+4) 失败重试：网络失败或 TG API 失败，最多重试 3 次（指数退避 0.5s/1s/2s），仍失败则写入日志并不中断主流程
+5) 可配置：用环境变量控制是否启用 TG、bot token、chat id、消息前缀、以及“只提醒开仓/也提醒平仓”的开关（本次至少完成开仓）
+6) 安全：不要在日志里打印 bot token；不要把 token 写进仓库；只从 process.env 读取
+
+【环境变量（Replit Secrets）】
+TELEGRAM_ENABLED=true
+TELEGRAM_BOT_TOKEN= 8737497725:AAEMIdlMJYBK5K1ESe1eYtwWOuGvluI22WY
+TELEGRAM_CHAT_ID= @bsignall_bot
+TELEGRAM_PREFIX=[SIM]
+TELEGRAM_NOTIFY_OPEN=true
+（可选）TELEGRAM_NOTIFY_CLOSE=false
+
+【实现约束】
+- 代码优先使用 Node.js/TypeScript（如果项目不是 TS，就用 JS，但结构要清晰）
+- 不引入重型依赖，优先使用内置 fetch（Node18+）或轻量实现
+- 用一个独立模块封装 Telegram 客户端：sendTelegramMessage(text)
+- 用一个独立模块封装通知服务：notifyOpenPosition(payload)
+- 在模拟器“产生开仓”的唯一入口处挂钩（请你先在项目里搜索以下关键词定位：openPosition, enterTrade, placeOrder, createPosition, onSignal, executeTrade, fill, positionState）
+- 如果找不到唯一入口，就在“position 状态更新”的 reducer/store/engine 里做状态边沿检测：previousPositionSize==0 && nextPositionSize!=0 即为开仓事件
+
+【消息格式（必须清晰）】
+示例（你可以更漂亮，但必须包含这些字段）：
+[SIM] OPEN
+strategy: intel
+version: v2
+side: short
+symbol: BTC
+entry: 51234.5
+size: 0.20
+signal: intel/v2 short
+time: 2026-02-28T08:12:31.123Z
+id: run_abc123 trade_0007
+
+【去重策略】
+- 若 payload 自带 tradeId/runId：用它做 key
+- 若没有：用 `${strategy}|${version}|${side}|${symbol}|${entryPrice}|${timestampRoundedToSecond}` 做 key
+- key 存在内存 Set/Map，保留 24 小时 TTL（用 Map 存 timestamp；定时清理或触发清理）
+- 任何发送前先判重
+
+【TG API】
+调用：
+POST https://api.telegram.org/bot<8737497725:AAEMIdlMJYBK5K1ESe1eYtwWOuGvluI22WY>/sendMessage
+body: { @bsignall_bot, text, disable_web_page_preview: true }
+
+【交付物】
+A) 新增文件：
+- src/infra/telegram.ts（或 utils/telegram.js）：封装 sendTelegramMessage
+- src/services/notify.ts：封装 notifyOpenPosition + dedupe + retry
+B) 在模拟器开仓点接入 notifyOpenPosition（payload 必须完整）
+C) 加一个最小自测方式：
+- 提供一个本地脚本或一个简单 endpoint /debug/notify-open 用于手动触发测试（仅在 TELEGRAM_ENABLED=true 时有效）
+D) 日志：用 console.info/console.error 记录发送成功/失败（但不输出 token），并打印 dedupe 命中情况（方便排查）
+
+【验收标准】
+- 模拟器一开仓，我 TG 能收到一条且只有一条消息
+- 重启服务不会泄漏 token
+- TG 不可用时主流程不崩溃
+- 重复触发不会刷屏
+现在请你开始：先定位开仓触发点，再实现上述模块并接入，最后给出我需要填写的 Secrets 名称清单和一段“如何验证”的步骤。
