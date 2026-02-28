@@ -9,6 +9,7 @@ import {
   type InsertPaperV2Position,
   type InsertPaperV2AccountState,
 } from "@shared/schema";
+import { notifyOpenPosition } from "./notify";
 import type { 
   Position, 
   Trade, 
@@ -895,6 +896,19 @@ class PaperV2TradingEngine {
     });
 
     console.log(`[PAPER-V2] Opened ${symbol}: qty=${qty.toFixed(6)}, entry=${entryPrice.toFixed(6)}, capital=$${capitalForTrade.toFixed(2)}`);
+
+    notifyOpenPosition({
+      strategy: "intel",
+      version: "v2",
+      side: "LONG",
+      symbol,
+      entryPrice,
+      size: qty,
+      signal: `${entryMode} / ${signalColor}`,
+      timestamp: new Date().toISOString(),
+      tradeId: trade.id,
+      positionId: position.id,
+    }).catch(() => {});
   }
 
   private async closePositionPartial(symbol: string, decisionPrice: number, sellQty: number, reason: string, tpLevel: string = "", indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }, guardResult?: CloseResult): Promise<void> {

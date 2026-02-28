@@ -1429,5 +1429,26 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/debug/notify-open", async (req, res) => {
+    if (process.env.TELEGRAM_ENABLED !== "true") {
+      return res.status(400).json({ error: "TELEGRAM_ENABLED is not true" });
+    }
+    const { notifyOpenPosition } = await import("./notify");
+    const payload = {
+      strategy: req.body.strategy ?? "intel",
+      version: req.body.version ?? "v2",
+      side: req.body.side ?? "LONG",
+      symbol: req.body.symbol ?? "BTCUSDT",
+      entryPrice: req.body.entryPrice ?? 67000,
+      size: req.body.size ?? 0.01,
+      signal: req.body.signal ?? "DEBUG_TEST",
+      timestamp: new Date().toISOString(),
+      tradeId: req.body.tradeId ?? `debug-${Date.now()}`,
+      positionId: req.body.positionId ?? `pos-debug-${Date.now()}`,
+    };
+    await notifyOpenPosition(payload);
+    res.json({ ok: true, payload });
+  });
+
   return httpServer;
 }

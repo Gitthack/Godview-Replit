@@ -18,6 +18,7 @@ import {
 } from "@shared/schema";
 import { canOpen, tryClose, recordOpenResult, recordCloseResult, computeTpMovePct } from "./guards/exitGuard";
 import { logTradeEvent } from "./guards/tradeLogger";
+import { notifyOpenPosition } from "./notify";
 
 interface SignalTriggerState {
   lastTriggeredAt: number;
@@ -661,6 +662,19 @@ class ShortLabEngine {
     });
 
     console.log(`[SHORTLAB] OPENED SHORT ${symbol} @ ${entryPrice.toFixed(6)} | ${mode} | SL=${stopLossPrice.toFixed(6)} | margin=$${margin}`);
+
+    notifyOpenPosition({
+      strategy: "intel",
+      version: "shortlab",
+      side: "SHORT",
+      symbol,
+      entryPrice,
+      size: qty,
+      signal: `${mode} / ${reason}`,
+      timestamp: new Date().toISOString(),
+      tradeId: trade.id,
+      positionId: position.id,
+    }).catch(() => {});
   }
 
   async checkExits(prices: Map<string, number>): Promise<void> {
