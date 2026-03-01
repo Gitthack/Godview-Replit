@@ -70,6 +70,7 @@ class PaperV2TradingEngine {
   private saveDebounce: NodeJS.Timeout | null = null;
   private activeWatches: Map<string, WatchState> = new Map();
   private blockedLogThrottle: Map<string, number> = new Map();
+  private approvedCloseKeys: Set<string> = new Set();
 
   private static readonly INITIAL_CAPITAL = 10000;
   private static readonly MAX_PER_POSITION = 1000;
@@ -396,7 +397,8 @@ class PaperV2TradingEngine {
         console.log(`[PAPER-V2] ${symbol}: OVERHEAT blocked by dedup - ${overheatGuard.reason}`);
         return;
       }
-      await this.closePositionFull(symbol, currentPrice, "Overheat signal - forced exit (RED)");
+      const overheatApproval = this.approveClose(existingPosition.id, "OVERHEAT");
+      await this.closePositionFull(symbol, currentPrice, "Overheat signal - forced exit (RED)", undefined, overheatApproval);
       return;
     }
 
@@ -591,11 +593,12 @@ class PaperV2TradingEngine {
         feeRate: this.settings.feeRate, side: "LONG",
       });
       if (!slGuard.allowed) {
-        console.log(`[PAPER-V2] ${symbol}: STOP blocked by dedup - ${slGuard.reason}`);
+        console.log(`[PAPER-V2] ${symbol}: STOP blocked by dedup [${position.id}] - ${slGuard.reason}`);
         return;
       }
+      const slApproval = this.approveClose(position.id, "STOP");
       await this.closePositionFull(symbol, position.stopLossPrice, 
-        `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)} [${position.id}]`, indicators);
+        `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)} [${position.id}]`, indicators, slApproval);
       return;
     }
 
@@ -642,9 +645,10 @@ class PaperV2TradingEngine {
               this.blockedLogThrottle.set(throttleKey, Date.now());
             }
           } else {
+            const tp1Approval = this.approveClose(position.id, "TP1");
             await this.closePositionPartial(symbol, currentPrice, sellQty,
               `TP1: touched peak zone. mark=${currentPrice.toFixed(6)} >= peakHigh*(1-${ep.peakZoneBuffer*100}%)=${peakZoneThreshold.toFixed(6)}, peakHigh=${peakHigh.toFixed(6)}`,
-              "TP1", indicators, guardResult);
+              "TP1", indicators, guardResult, tp1Approval);
             state.tp1Done = true;
             state.runnerMode = true;
             state.peakZonePrice = peakHigh;
@@ -682,8 +686,9 @@ class PaperV2TradingEngine {
             this.blockedLogThrottle.set(throttleKey, Date.now());
           }
         } else {
+          const stallApproval = this.approveClose(position.id, "STALL");
           await this.closePositionPartial(symbol, currentPrice, sellQty,
-            `STALL: ${ep.stallBars} bars close below EMA20. EMA20=${ema20.toFixed(6)}, closes=[${recentClosesStr}]`, "STALL", indicators, guardResult);
+            `STALL: ${ep.stallBars} bars close below EMA20. EMA20=${ema20.toFixed(6)}, closes=[${recentClosesStr}]`, "STALL", indicators, guardResult, stallApproval);
           state.stallDone = true;
           state.lastActionCandleTime = candleTime;
           await this.savePosition(position);
@@ -699,8 +704,9 @@ class PaperV2TradingEngine {
           console.log(`[PAPER-V2] ${symbol}: STALL full blocked - ${stallFullGuard.reason}`);
           return;
         }
+        const stallFullApproval = this.approveClose(position.id, "STALL_FULL");
         await this.closePositionFull(symbol, currentPrice,
-          `STALL EXIT (full): remaining notional too small. EMA20=${ema20.toFixed(6)}`, indicators);
+          `STALL EXIT (full): remaining notional too small. EMA20=${ema20.toFixed(6)}`, indicators, stallFullApproval);
         return;
       }
     }
@@ -732,8 +738,9 @@ class PaperV2TradingEngine {
                 this.blockedLogThrottle.set(throttleKey, Date.now());
               }
             } else {
+              const tp2Approval = this.approveClose(position.id, "TP2");
               await this.closePositionPartial(symbol, currentPrice, sellQty,
-                `TP2: EMA20 retest held + second peak touch. mark=${currentPrice.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, "TP2", indicators, guardResult);
+                `TP2: EMA20 retest held + second peak touch. mark=${currentPrice.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, "TP2", indicators, guardResult, tp2Approval);
               state.tp2Done = true;
               state.lastActionCandleTime = candleTime;
               await this.savePosition(position);
@@ -757,8 +764,9 @@ class PaperV2TradingEngine {
           console.log(`[PAPER-V2] ${symbol}: RUNNER blocked by dedup - ${guard.reason}`);
           return;
         }
+        const runnerEma20Approval = this.approveClose(position.id, "RUNNER_EMA20");
         await this.closePositionFull(symbol, currentPrice,
-          `RUNNER: close < EMA20 hard exit. close=${lastClose.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, indicators);
+          `RUNNER: close < EMA20 hard exit. close=${lastClose.toFixed(6)}, EMA20=${ema20.toFixed(6)}`, indicators, runnerEma20Approval);
         return;
       }
 
@@ -774,8 +782,9 @@ class PaperV2TradingEngine {
             console.log(`[PAPER-V2] ${symbol}: RUNNER blocked by dedup - ${guard.reason}`);
             return;
           }
+          const runnerEma10Approval = this.approveClose(position.id, "RUNNER_EMA10");
           await this.closePositionFull(symbol, currentPrice,
-            `RUNNER: close < EMA10 confirmed (${confirmCount}/${confirmBars} bars). close=${lastClose.toFixed(6)}, EMA10=${ema10.toFixed(6)}`, indicators);
+            `RUNNER: close < EMA10 confirmed (${confirmCount}/${confirmBars} bars). close=${lastClose.toFixed(6)}, EMA10=${ema10.toFixed(6)}`, indicators, runnerEma10Approval);
           return;
         }
       }
@@ -920,9 +929,38 @@ class PaperV2TradingEngine {
     }).catch(() => {});
   }
 
-  private async closePositionPartial(symbol: string, decisionPrice: number, sellQty: number, reason: string, tpLevel: string = "", indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }, guardResult?: CloseResult): Promise<void> {
+  private approveClose(positionId: string, actionType: string): string {
+    const key = `${positionId}:${actionType}:${Date.now()}`;
+    this.approvedCloseKeys.add(key);
+    setTimeout(() => this.approvedCloseKeys.delete(key), 10000);
+    return key;
+  }
+
+  private consumeApproval(approvalKey: string | undefined, symbol: string, positionId: string, actionType: string): boolean {
+    if (!approvalKey || !this.approvedCloseKeys.has(approvalKey)) {
+      console.error(`[PAPER-V2] BYPASS_CLOSE_BLOCKED: ${symbol} ${positionId} ${actionType} - no dedup approval. Refusing to execute close.`);
+      logTradeEvent({
+        symbol, actionType: "BYPASS_CLOSE_BLOCKED", account: "paper-v2",
+        side: "LONG", positionId, qty: 0, notional: 0, partialNotionalUsd: 0,
+        entryPrice: 0, entryMark: 0, price: 0, mark: 0, fee: 0,
+        slippagePct: 0, tpMovePct: 0, estimatedCostUsd: 0, expectedProfitUsd: 0,
+        realizedPnl: null, unrealizedPnl: 0,
+        reason: `BYPASS_CLOSE_BLOCKED: ${actionType} attempted without tryClose approval`,
+        mode: "PRE_PUMP_CONFIRM" as any,
+        indicators: { ema10: 0, ema20: 0, rsi: 0, dist20: 0 },
+        guardrail: { allowed: false, blockedBy: "BYPASS_CLOSE_BLOCKED", costEstimate: null, expectedProfit: null },
+      });
+      return false;
+    }
+    this.approvedCloseKeys.delete(approvalKey);
+    return true;
+  }
+
+  private async closePositionPartial(symbol: string, decisionPrice: number, sellQty: number, reason: string, tpLevel: string = "", indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }, guardResult?: CloseResult, approvalKey?: string): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
+
+    if (!this.consumeApproval(approvalKey, symbol, position.id, `CLOSE_${tpLevel || "PARTIAL"}`)) return;
 
     const actualSellQty = Math.min(sellQty, position.qtyRemaining);
     if (actualSellQty <= 0) return;
@@ -1005,14 +1043,17 @@ class PaperV2TradingEngine {
         feeRate: this.settings.feeRate, side: "LONG",
       });
       if (dustGuard.allowed) {
-        await this.closePositionFull(symbol, fillPrice, "Remaining qty/notional below minimum - full exit", indicators);
+        const dustApproval = this.approveClose(position.id, "DUST");
+        await this.closePositionFull(symbol, fillPrice, "Remaining qty/notional below minimum - full exit", indicators, dustApproval);
       }
     }
   }
 
-  private async closePositionFull(symbol: string, decisionPrice: number, reason: string, indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }): Promise<void> {
+  private async closePositionFull(symbol: string, decisionPrice: number, reason: string, indicators?: { ema10: number; ema20: number; rsi: number; dist20: number }, approvalKey?: string): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
+
+    if (!this.consumeApproval(approvalKey, symbol, position.id, "CLOSE_FULL")) return;
 
     const remainingQty = position.qtyRemaining;
     if (remainingQty <= 0) {

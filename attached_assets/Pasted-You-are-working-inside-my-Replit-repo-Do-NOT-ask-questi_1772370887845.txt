@@ -1,0 +1,46 @@
+You are working inside my Replit repo. Do NOT ask questions. Fix three issues proven by the latest monthly output:
+
+ISSUE 1 — Monthly report is not using the latest reconciliation logic.
+Evidence: It still prints “Explained Delta: (realized + unrealized)” and ignores fees.
+Action:
+- Find the exact code path that renders the monthly report shown in console/UI.
+- Add a constant REPORT_VERSION = "recon-v2" and print it in the report output.
+- Update explainedDelta formula to:
+  explainedDelta = realizedPnl + unrealizedPnl - fees + depositsWithdrawals
+- Ensure the printed line explicitly shows “- fees”.
+- Restart/ensure the endpoint uses this updated function (no stale route or duplicate implementation).
+
+ISSUE 2 — Duplicate stop-loss close still happens for 0G within 5 seconds.
+Evidence: Two CLOSE 0G at 20:54:15 and 20:54:20, both executed (not blocked).
+Action:
+- Guarantee ALL close submissions go through tryClose() and unified dedup key.
+- Add a hard guard at the lowest-level close submit function (the final function that actually executes a close):
+  If the call does NOT include a dedup-approved context (e.g., ctx.dedupKey present AND ctx.allowed==true), then:
+    - do NOT execute the close
+    - log ERROR “BYPASS_CLOSE_BLOCKED” with symbol + positionId + actionType
+- Ensure stop-loss path cannot bypass this.
+- Make dedup key visible in logs for closes.
+
+ISSUE 3 — Open positions/unrealized are wrong (report says 0 open but there are unmatched OPENs like BICO and STABLE).
+Action:
+- In report generation, compute open positions via ONE reliable source:
+  Option A (preferred): engine.getState().positions for paper-v2, filtered by qtyRemaining>0.
+  Option B: reconstruct from trades logs for the day:
+    - Track per positionId: OPEN increases qty, CLOSE_* decreases qty
+    - Any remaining qty>0 at end-of-day is open
+- Print open count and total uPnL.
+- Ensure the report never claims “0 open” if there are unmatched OPENs.
+
+Also:
+- Ensure every CLOSE line in the report includes positionId so duplicates can be diagnosed.
+- Ensure STOP_LOSS close reason string includes positionId and dedupKey for traceability.
+
+After implementing:
+- Re-run the monthly report for 2026-03-01 and show:
+  - REPORT_VERSION printed
+  - explainedDelta includes “- fees”
+  - open positions count is non-zero if unmatched OPEN exists
+  - The second 0G stop-loss close becomes BLOCKED or is prevented with BYPASS_CLOSE_BLOCKED error
+  - Report close lines now show positionId
+
+List changed files and show proof output.

@@ -599,6 +599,7 @@ interface MonthlyDayBreakdown {
 }
 
 interface MonthlySummary {
+  reportVersion?: string;
   month: string;
   account: string;
   startEquity: number;
@@ -631,7 +632,7 @@ interface MonthlySummary {
 
 function generateMonthlyLog(summary: MonthlySummary, accountName: string): string {
   const lines: string[] = [];
-  lines.push(`========== ${accountName} | Monthly: ${summary.month} ==========`);
+  lines.push(`========== ${accountName} | Monthly: ${summary.month} | ${summary.reportVersion || "unknown"} ==========`);
   lines.push(`Equity: $${summary.startEquity.toFixed(2)} -> $${summary.endEquity.toFixed(2)}`);
   lines.push(`Return: ${summary.returnPct >= 0 ? "+" : ""}${summary.returnPct.toFixed(2)}%`);
   lines.push(`Total P&L: ${summary.totalPnl >= 0 ? "+" : ""}$${summary.totalPnl.toFixed(2)}`);

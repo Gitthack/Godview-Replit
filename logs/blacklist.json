@@ -28,5 +28,11 @@
     "reason": "Exit slippage 3.748% > 0.5%",
     "expiresAt": 1772532439701,
     "createdAt": 1772359639701
+  },
+  {
+    "symbol": "POWERUSDT",
+    "reason": "Exit slippage 3.287% > 0.5%",
+    "expiresAt": 1772543933589,
+    "createdAt": 1772371133589
   }
 ]

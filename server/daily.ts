@@ -5,6 +5,8 @@ import { paperEngine } from "./paper";
 import { paperV2Engine } from "./paper-v2";
 import { shortLabEngine } from "./shortlab";
 
+export const REPORT_VERSION = "recon-v2";
+
 const TIMEZONE = "Asia/Kuala_Lumpur";
 const SNAPSHOT_INTERVAL_MS = 30000;
 
@@ -337,6 +339,7 @@ export async function getDailyState(account: string, dayKey?: string): Promise<D
 }
 
 export async function getMonthlySummary(account: string, month: string): Promise<{
+  reportVersion: string;
   month: string;
   account: string;
   startEquity: number;
@@ -553,6 +556,7 @@ export async function getMonthlySummary(account: string, month: string): Promise
     : null;
 
   return {
+    reportVersion: REPORT_VERSION,
     month,
     account,
     startEquity,

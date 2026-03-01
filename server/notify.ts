@@ -60,16 +60,20 @@ function formatOpenMessage(p: OpenPositionPayload): string {
   const prefix = process.env.TELEGRAM_PREFIX ?? "[SIM]";
   return [
     `<b>${prefix} 🟢 OPEN</b>`,
-    `<b>strategy:</b> ${p.strategy}`,
-    `<b>version:</b>  ${p.version}`,
-    `<b>side:</b>     ${p.side}`,
-    `<b>symbol:</b>   ${p.symbol}`,
+    `<b>strategy:</b> ${escapeHtml(p.strategy)}`,
+    `<b>version:</b>  ${escapeHtml(p.version)}`,
+    `<b>side:</b>     ${escapeHtml(p.side)}`,
+    `<b>symbol:</b>   ${escapeHtml(p.symbol)}`,
     `<b>entry:</b>    ${p.entryPrice}`,
     `<b>size:</b>     ${p.size}`,
-    `<b>signal:</b>   ${p.signal}`,
-    `<b>time:</b>     ${p.timestamp}`,
-    `<b>id:</b>       ${p.positionId} ${p.tradeId}`,
+    `<b>signal:</b>   ${escapeHtml(p.signal)}`,
+    `<b>time:</b>     ${escapeHtml(p.timestamp)}`,
+    `<b>id:</b>       ${escapeHtml(p.positionId)} ${escapeHtml(p.tradeId)}`,
   ].join("\n");
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function formatCloseMessage(p: ClosePositionPayload): string {
@@ -78,18 +82,18 @@ function formatCloseMessage(p: ClosePositionPayload): string {
   const pnlSign = p.pnl >= 0 ? "+" : "";
   return [
     `<b>${prefix} ${pnlEmoji} CLOSE</b>`,
-    `<b>type:</b>     ${p.closeType}`,
-    `<b>strategy:</b> ${p.strategy}`,
-    `<b>version:</b>  ${p.version}`,
-    `<b>side:</b>     ${p.side}`,
-    `<b>symbol:</b>   ${p.symbol}`,
+    `<b>type:</b>     ${escapeHtml(p.closeType)}`,
+    `<b>strategy:</b> ${escapeHtml(p.strategy)}`,
+    `<b>version:</b>  ${escapeHtml(p.version)}`,
+    `<b>side:</b>     ${escapeHtml(p.side)}`,
+    `<b>symbol:</b>   ${escapeHtml(p.symbol)}`,
     `<b>entry:</b>    ${p.entryPrice}`,
     `<b>exit:</b>     ${p.exitPrice}`,
     `<b>size:</b>     ${p.size}`,
     `<b>PnL:</b>      ${pnlSign}$${p.pnl.toFixed(2)}`,
-    `<b>reason:</b>   ${p.reason}`,
-    `<b>time:</b>     ${p.timestamp}`,
-    `<b>id:</b>       ${p.positionId} ${p.tradeId}`,
+    `<b>reason:</b>   ${escapeHtml(p.reason)}`,
+    `<b>time:</b>     ${escapeHtml(p.timestamp)}`,
+    `<b>id:</b>       ${escapeHtml(p.positionId)} ${escapeHtml(p.tradeId)}`,
   ].join("\n");
 }
 

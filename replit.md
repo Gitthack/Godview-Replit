@@ -37,6 +37,7 @@ Sophisticated exit strategies with cost-aware gates, including:
 Shared guardrails for paper trading (InTeL v2 + Short Lab only), ensuring:
 -   **Unified Dedup**: Single `tryClose()` function for ALL close paths (TP1, TP2, STOP, RUNNER, OVERHEAT, TIME, STALL_FULL, DUST). Dedup key is `${positionId}:EXIT:${5s_bucket}` — any close attempt locks the position for 5s regardless of action type.
 -   **Complete Coverage**: Every close path calls `tryClose()` before executing, including stop-loss, stall full exits, and dust cleanup after partial closes.
+-   **Approval Key System (paper-v2)**: After `tryClose()` passes, callers generate an approval key via `approveClose()` and pass it to `closePositionPartial()`/`closePositionFull()`. These methods call `consumeApproval()` — if no valid key, the close is blocked with `BYPASS_CLOSE_BLOCKED` logged to JSONL. Keys auto-expire after 10s.
 -   **TP1 Pre-Check**: `tpMovePct` is computed before calling guard. If < `MIN_TP1_MOVE_PCT` (0.6%), TP1 is skipped entirely (no guard call, no log spam). Throttled debug log every 5 minutes.
 -   **Entry Missing Guard**: If `entryPrice <= 0`, all partial exits are blocked for the position.
 -   **Cost-Aware Gate**: Blocks unprofitable partial closes (profit < 3x estimated cost). Only applies to TP1/TP2/STALL actions.
