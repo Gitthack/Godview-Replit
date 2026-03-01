@@ -1,8 +1,14 @@
 [
   {
-    "clientOrderId": "pos-77:EXIT:354474399",
-    "positionId": "pos-77",
+    "clientOrderId": "pos-82:EXIT:354475878",
+    "positionId": "pos-82",
     "action": "EXIT",
-    "ts": 1772371996772
+    "ts": 1772379393694
+  },
+  {
+    "clientOrderId": "pos-84:EXIT:354475878",
+    "positionId": "pos-84",
+    "action": "EXIT",
+    "ts": 1772379394178
   }
 ]
