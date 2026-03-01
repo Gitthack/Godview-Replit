@@ -1,0 +1,64 @@
+You are working inside my Replit repo. I am a beginner. Do NOT ask me questions. Implement log rotation + clean reporting so monthly/daily stats are not polluted by legacy entries in logs/trades.jsonl.
+
+Problem:
+- logs/trades.jsonl contains a large amount of legacy spam entries (e.g., actionType=CLOSE_TP1_BLOCKED ~736 times).
+- New runs are clean, but reports are mixing old and new logs, producing inconsistent monthly numbers.
+- I want reports to only use “current” logs, while archiving legacy logs safely.
+
+Goals:
+1) Add a safe log-rotation mechanism:
+   - On startup, if logs/trades.jsonl is larger than a threshold OR contains legacy markers (CLOSE_TP1_BLOCKED), archive it.
+   - Move it to logs/archive/ with a timestamped filename: trades_YYYY-MM-DD_HHMMSS.jsonl
+   - Start a fresh logs/trades.jsonl for the new run.
+   - Never delete anything automatically.
+
+2) Add a CLI script to split existing logs:
+   - Create: server/scripts/splitTradesLog.ts (or .js)
+   - It reads logs/trades.jsonl and outputs:
+     - logs/archive/trades_legacy.jsonl  (entries matching legacy markers: CLOSE_TP1_BLOCKED or missing new fields)
+     - logs/trades_current.jsonl         (everything else)
+     - logs/archive/trades_by_day/YYYY-MM-DD.jsonl (optional but nice)
+   - Print counts per output file.
+
+3) Update monthly/daily report code to only read “current” logs:
+   - If logs/trades_current.jsonl exists, reports must use that instead of logs/trades.jsonl.
+   - Otherwise, reports use logs/trades.jsonl but FILTER OUT legacy markers:
+     - Exclude actionType ending with _BLOCKED
+     - Exclude harness events (actionType starts with HARNESS_)
+     - Keep only allowed trade actions: OPEN, CLOSE_FULL, CLOSE_TP1, CLOSE_TP2, CLOSE_STOP, CLOSE_STALL, CLOSE_TIME, RUNNER, OVERHEAT (use exact names found in my repo)
+   - Ensure Return/P&L/Fees become self-consistent.
+
+4) Add versioning to new logs (forward compatible):
+   - In tradeLogger.ts, include:
+     - schemaVersion: 2
+     - engineVersion: from package.json or constant, e.g. "v2"
+   - In report code, prefer schemaVersion==2 if present.
+
+Deliverables:
+- Files changed/added:
+  - server/guards/tradeLogger.ts (add schemaVersion/engineVersion fields)
+  - server/scripts/splitTradesLog.ts (new)
+  - server/utils/logRotate.ts (new) or similar
+  - Monthly/daily report logic (wherever the monthly summary is computed) updated to use trades_current.jsonl or filters.
+- Add npm scripts:
+  - "logs:split" -> runs splitTradesLog
+  - "logs:rotate" -> runs rotation once
+- After implementation, run "logs:split" once and show a short summary:
+  - total lines
+  - legacy lines
+  - current lines
+  - current lines by day
+
+Constraints:
+- Do not break production runtime.
+- Do not change strategy logic.
+- Keep changes minimal and safe.
+- Do not ask me to provide paths; assume logs/trades.jsonl and create logs/archive if missing.
+
+Output:
+- List changed files.
+- Provide the exact commands to run:
+  - npm run logs:split
+  - npm run logs:rotate
+  - how to regenerate monthly report cleanly
+- Provide a brief explanation of what was done.

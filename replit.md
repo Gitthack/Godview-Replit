@@ -46,7 +46,13 @@ Shared guardrails for paper trading (InTeL v2 + Short Lab only), ensuring:
 Paper-V2 now uses `getExecutionPrice()` from `server/binance.ts` for all opens/closes, producing real slippage from order book simulation. Both `closePositionPartial` and `closePositionFull` take a `decisionPrice` (mark at time of decision) and compute `fillPrice` via order book, logging both.
 
 ### Structured Trade Logging (`server/guards/tradeLogger.ts`)
-All trade events are logged to `logs/trades.jsonl` with fields including: `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice).
+All trade events are logged to `logs/trades.jsonl` with fields including: `schemaVersion` (2), `engineVersion` ("v2"), `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice).
+
+### Log Rotation & Reporting
+-   **Split Script** (`server/scripts/splitTradesLog.ts`): Separates legacy spam (_BLOCKED, HARNESS_) from clean trade entries. Run: `npx tsx server/scripts/splitTradesLog.ts`.
+-   **Rotate Script** (`server/utils/logRotate.ts`): Archives trades.jsonl if over 500KB or contains legacy markers. Run: `npx tsx server/utils/logRotate.ts`.
+-   **Clean Reads**: `readRecentLogs()` and `readAllCleanLogs()` prefer `logs/trades_current.jsonl` if it exists, otherwise filter `logs/trades.jsonl` to exclude `_BLOCKED` and `HARNESS_` entries.
+-   **Archive Structure**: `logs/archive/trades_legacy.jsonl`, `logs/archive/trades_by_day/YYYY-MM-DD.jsonl`.
 
 ### Data Refresh Strategy
 Aggressive caching and polling for market data, with varying refresh rates for top movers, klines, mark prices, and signals.

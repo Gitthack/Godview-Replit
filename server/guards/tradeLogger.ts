@@ -3,6 +3,10 @@ import * as path from "path";
 
 const LOG_DIR = "./logs";
 const LOG_FILE = path.join(LOG_DIR, "trades.jsonl");
+const CURRENT_FILE = path.join(LOG_DIR, "trades_current.jsonl");
+
+const SCHEMA_VERSION = 2;
+const ENGINE_VERSION = "v2";
 
 let runId = `run-${Date.now()}`;
 
@@ -13,6 +17,8 @@ export function resetRunId(): void {
 export interface TradeLogEntry {
   ts: number;
   run_id: string;
+  schemaVersion: number;
+  engineVersion: string;
   symbol: string;
   side: "LONG" | "SHORT";
   positionId: string;
@@ -48,6 +54,21 @@ export interface TradeLogEntry {
   account: string;
 }
 
+const VALID_ACTIONS = new Set([
+  "OPEN", "OPEN_S1_PEAK_REJECT", "OPEN_S2_BREAKDOWN_RETEST",
+  "CLOSE_FULL", "CLOSE_PARTIAL",
+  "CLOSE_TP1", "CLOSE_TP2", "CLOSE_STALL",
+  "CLOSE_STOP", "CLOSE_TIME", "CLOSE_RUNNER", "CLOSE_OVERHEAT",
+]);
+
+function isCleanEntry(entry: TradeLogEntry): boolean {
+  if (entry.schemaVersion >= 2) return true;
+  const a = entry.actionType;
+  if (a.endsWith("_BLOCKED")) return false;
+  if (a.startsWith("HARNESS_")) return false;
+  return VALID_ACTIONS.has(a);
+}
+
 function ensureLogDir(): void {
   if (!fs.existsSync(LOG_DIR)) {
     fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -60,6 +81,8 @@ export function logTradeEvent(entry: Partial<TradeLogEntry> & { symbol: string; 
   const full: TradeLogEntry = {
     ts: Date.now(),
     run_id: runId,
+    schemaVersion: SCHEMA_VERSION,
+    engineVersion: ENGINE_VERSION,
     symbol: entry.symbol,
     side: entry.side || "LONG",
     positionId: entry.positionId || "",
@@ -94,19 +117,46 @@ export function logTradeEvent(entry: Partial<TradeLogEntry> & { symbol: string; 
 
 export function readRecentLogs(hours: number = 24): TradeLogEntry[] {
   ensureLogDir();
-  if (!fs.existsSync(LOG_FILE)) return [];
+
+  const logFile = fs.existsSync(CURRENT_FILE) ? CURRENT_FILE : LOG_FILE;
+  if (!fs.existsSync(logFile)) return [];
 
   const cutoff = Date.now() - hours * 60 * 60 * 1000;
   const entries: TradeLogEntry[] = [];
 
   try {
-    const content = fs.readFileSync(LOG_FILE, "utf-8");
+    const content = fs.readFileSync(logFile, "utf-8");
     const lines = content.trim().split("\n").filter(Boolean);
 
     for (const line of lines) {
       try {
         const entry = JSON.parse(line) as TradeLogEntry;
-        if (entry.ts >= cutoff) {
+        if (entry.ts >= cutoff && isCleanEntry(entry)) {
+          entries.push(entry);
+        }
+      } catch {}
+    }
+  } catch {}
+
+  return entries;
+}
+
+export function readAllCleanLogs(): TradeLogEntry[] {
+  ensureLogDir();
+
+  const logFile = fs.existsSync(CURRENT_FILE) ? CURRENT_FILE : LOG_FILE;
+  if (!fs.existsSync(logFile)) return [];
+
+  const entries: TradeLogEntry[] = [];
+
+  try {
+    const content = fs.readFileSync(logFile, "utf-8");
+    const lines = content.trim().split("\n").filter(Boolean);
+
+    for (const line of lines) {
+      try {
+        const entry = JSON.parse(line) as TradeLogEntry;
+        if (isCleanEntry(entry)) {
           entries.push(entry);
         }
       } catch {}
