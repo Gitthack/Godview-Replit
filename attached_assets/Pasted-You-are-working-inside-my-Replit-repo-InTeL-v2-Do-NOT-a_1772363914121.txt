@@ -1,0 +1,82 @@
+You are working inside my Replit repo (InTeL v2). Do NOT ask me questions. Implement 3 fixes:
+(1) Make daily/monthly reports self-consistent by separating RealizedPnL vs UnrealizedPnL and printing a reconciliation equation.
+(2) Prevent repeated STALL exits for the same position (once-only state flag).
+(3) Normalize slippage + persist/enforce blacklist when slippage exceeds thresholds.
+
+Constraints:
+- Do not change entry signal logic.
+- Keep changes minimal and safe.
+- All changes must be backwards compatible with existing logs.
+- Default behavior unchanged unless a position is clearly impacted (stall repeat, blacklist, report reconciliation).
+
+========================================================
+FIX (1) REPORT RECONCILIATION + REALIZED/UNREALIZED
+========================================================
+A) Locate the code that builds the daily/monthly summary for InTeL v2 (/api/daily/monthly, daily view).
+B) Add fields:
+   - realizedPnlUsd (sum of realized PnL from CLOSE_* events)
+   - unrealizedPnlUsd (mark-to-market PnL for open positions at end of day)
+   - feesUsd (already present)
+   - equityStartUsd / equityEndUsd (already present)
+   - depositsWithdrawalsUsd (default 0 if not tracked)
+C) Print a reconciliation line in the report:
+   equityDelta = equityEndUsd - equityStartUsd
+   explainedDelta = realizedPnlUsd + unrealizedPnlUsd - feesUsd + depositsWithdrawalsUsd
+   residual = equityDelta - explainedDelta
+D) PASS criteria: residual should be close to 0 (within a small epsilon). If residual is large, print a warning and include diagnostics (count of open positions and their uPnL).
+E) Ensure the top-level "P&L" label is explicit:
+   - "Realized P&L" and "Unrealized P&L"
+   - Keep old "P&L" if needed but define it clearly (e.g., total = realized+unrealized).
+
+Implementation detail:
+- If open positions are not easily accessible, derive unrealized from the position store used by paper-v2.ts at the daily close snapshot time.
+- If position store isn't persisted, compute unrealized from the latest known mark and entryPrice for each open position.
+
+========================================================
+FIX (2) STALL ONCE-ONLY (NO REPEATED CLOSE_STALL)
+========================================================
+A) Identify where STALL exit is triggered (e.g., "STALL: 8 bars close below EMA20").
+B) Add per-position exit flags in position state:
+   exitFlags: { didTP1, didTP2, didSTALL, didOVERHEAT, didSTOP, didRUNNER }
+C) Enforce:
+   - If didSTALL==true, do not run STALL branch again for that position.
+   - When STALL executes successfully (any partial or full close), set didSTALL=true.
+D) Also prevent multiple STALL partial closes in rapid succession:
+   - If STALL chooses to partial-close, it must do it in a single action (no 2–3 separate CLOSE_STALL events).
+   - Respect MIN_QTY / MIN_CLOSE_NOTIONAL.
+
+========================================================
+FIX (3) SLIPPAGE NORMALIZATION + BLACKLIST (PERSISTED + ENFORCED)
+========================================================
+A) Normalize slippage:
+   - Keep `slippageSignedPct` (optional) for debugging
+   - Ensure `slippagePct` in logs is ALWAYS ABSOLUTE VALUE (cost)
+B) Persisted blacklist:
+   - Create `server/state/blacklist.ts` that reads/writes `logs/blacklist.json`
+   - Schema: { [symbol]: { until: epochMs, reason: string, slipPct: number, ts: epochMs } }
+   - Methods: isBlacklisted(symbol), addBlacklist(symbol, hours, reason, slipPct), cleanupExpired()
+C) Enforce blacklist:
+   - Before opening any new position, check isBlacklisted(symbol); if true, skip entry and log a lightweight SKIP event (throttled) with reason.
+D) Trigger conditions:
+   - If exit slippagePct > 0.50% => blacklist 48 hours reason="EXIT_SLIPPAGE"
+   - If entry slippagePct > 0.30% => blacklist 48 hours reason="ENTRY_SLIPPAGE"
+   - If dedup/duplicate close detected => blacklist 24 hours reason="DUP_CLOSE"
+E) Confirm it works by printing in console when blacklist is added and when a symbol is skipped due to blacklist.
+
+========================================================
+DELIVERABLES
+========================================================
+1) Changed/added files list (paths).
+2) Show the updated daily/monthly output format with:
+   - Realized P&L
+   - Unrealized P&L
+   - Fees
+   - Equity Delta vs Explained Delta vs Residual
+3) Ensure a run no longer shows "Return negative but P&L positive" without also showing a large negative UnrealizedPnL.
+4) Show example of blacklist.json being written and a symbol being skipped on next entry attempt.
+
+Start by scanning repo to find:
+- the report generator for /api/daily/monthly
+- the STALL exit code path
+- the entry code path (where OPEN events happen)
+Then implement the above. Do not ask me questions.

@@ -606,6 +606,7 @@ interface MonthlySummary {
   returnPct: number;
   totalPnl: number;
   realizedPnl: number;
+  unrealizedPnl: number;
   fees: number;
   tradesCount: number;
   winRate: number;
@@ -614,6 +615,13 @@ interface MonthlySummary {
   avgLoss: number;
   maxDrawdownPct: number;
   tradingDays: number;
+  openPositionsCount: number;
+  reconciliation: {
+    equityDelta: number;
+    explainedDelta: number;
+    residual: number;
+    warning: string | null;
+  };
   dailyBreakdown: MonthlyDayBreakdown[];
 }
 
@@ -622,9 +630,24 @@ function generateMonthlyLog(summary: MonthlySummary, accountName: string): strin
   lines.push(`========== ${accountName} | Monthly: ${summary.month} ==========`);
   lines.push(`Equity: $${summary.startEquity.toFixed(2)} -> $${summary.endEquity.toFixed(2)}`);
   lines.push(`Return: ${summary.returnPct >= 0 ? "+" : ""}${summary.returnPct.toFixed(2)}%`);
-  lines.push(`P&L: ${summary.totalPnl >= 0 ? "+" : ""}$${summary.totalPnl.toFixed(2)}`);
+  lines.push(`Total P&L: ${summary.totalPnl >= 0 ? "+" : ""}$${summary.totalPnl.toFixed(2)}`);
+  lines.push(`  Realized P&L:   ${summary.realizedPnl >= 0 ? "+" : ""}$${summary.realizedPnl.toFixed(2)}`);
+  lines.push(`  Unrealized P&L: ${(summary.unrealizedPnl ?? 0) >= 0 ? "+" : ""}$${(summary.unrealizedPnl ?? 0).toFixed(2)} (${summary.openPositionsCount ?? 0} open)`);
   lines.push(`Fees: -$${summary.fees.toFixed(2)}`);
   lines.push(`Max Drawdown: -${summary.maxDrawdownPct.toFixed(2)}%`);
+
+  if (summary.reconciliation) {
+    const r = summary.reconciliation;
+    lines.push("");
+    lines.push(`--- Reconciliation ---`);
+    lines.push(`Equity Delta:    ${r.equityDelta >= 0 ? "+" : ""}$${r.equityDelta.toFixed(2)}`);
+    lines.push(`Explained Delta: ${r.explainedDelta >= 0 ? "+" : ""}$${r.explainedDelta.toFixed(2)} (realized + unrealized)`);
+    lines.push(`Residual:        ${r.residual >= 0 ? "+" : ""}$${r.residual.toFixed(2)}`);
+    if (r.warning) {
+      lines.push(`⚠ ${r.warning}`);
+    }
+  }
+
   lines.push("");
   lines.push(`--- Monthly Stats ---`);
   lines.push(`Trades: ${summary.tradesCount} | Trading Days: ${summary.tradingDays}`);

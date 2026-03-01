@@ -344,6 +344,7 @@ export async function getMonthlySummary(account: string, month: string): Promise
   returnPct: number;
   totalPnl: number;
   realizedPnl: number;
+  unrealizedPnl: number;
   fees: number;
   tradesCount: number;
   winRate: number;
@@ -352,6 +353,13 @@ export async function getMonthlySummary(account: string, month: string): Promise
   avgLoss: number;
   maxDrawdownPct: number;
   tradingDays: number;
+  openPositionsCount: number;
+  reconciliation: {
+    equityDelta: number;
+    explainedDelta: number;
+    residual: number;
+    warning: string | null;
+  };
   dailyBreakdown: { day: string; pnl: number; trades: number; equity: number }[];
 }> {
   const [yearStr, monthStr] = month.split("-");
@@ -526,14 +534,27 @@ export async function getMonthlySummary(account: string, month: string): Promise
     }
   }
 
+  const openPositions = engine.getState().openPositions || [];
+  const unrealizedPnl = openPositions.reduce((sum: number, p: any) => sum + (p.unrealizedPnl || 0), 0);
+  const openPositionsCount = openPositions.length;
+
+  const equityDelta = endEquity - startEquity;
+  const explainedDelta = totalRealized + unrealizedPnl;
+  const residual = equityDelta - explainedDelta;
+  const RECONCILE_EPSILON = 50;
+  const warning = Math.abs(residual) > RECONCILE_EPSILON
+    ? `Residual $${residual.toFixed(2)} exceeds epsilon ($${RECONCILE_EPSILON}). Open positions: ${openPositionsCount}, uPnL: $${unrealizedPnl.toFixed(2)}`
+    : null;
+
   return {
     month,
     account,
     startEquity,
     endEquity,
     returnPct,
-    totalPnl: totalRealized,
+    totalPnl: totalRealized + unrealizedPnl,
     realizedPnl: totalRealized,
+    unrealizedPnl,
     fees: totalFees,
     tradesCount: monthTrades.length,
     winRate: closedTrades.length > 0 ? wins.length / closedTrades.length : 0,
@@ -542,6 +563,8 @@ export async function getMonthlySummary(account: string, month: string): Promise
     avgLoss: losses.length > 0 ? totalLoss / losses.length : 0,
     maxDrawdownPct,
     tradingDays,
+    openPositionsCount,
+    reconciliation: { equityDelta, explainedDelta, residual, warning },
     dailyBreakdown,
   };
 }

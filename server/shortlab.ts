@@ -646,14 +646,14 @@ class ShortLabEngine {
     await this.saveTrade(trade);
     this.scheduleSave();
 
-    recordOpenResult(symbol, slippagePct);
+    recordOpenResult(symbol, Math.abs(slippagePct));
     logTradeEvent({
       symbol, actionType: `OPEN_${mode}`, account: "shortlab",
       side: "SHORT", positionId: position.id, qty, notional,
       partialNotionalUsd: notional,
       entryPrice, entryMark: markPrice,
       price: entryPrice, mark: markPrice, fee,
-      slippagePct: slippagePct * 100, tpMovePct: 0,
+      slippagePct: Math.abs(slippagePct), tpMovePct: 0,
       estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: 0,
       realizedPnl: null, unrealizedPnl: 0,
@@ -839,14 +839,15 @@ class ShortLabEngine {
 
     const tpMovePct = computeTpMovePct(position.entryPrice, exitPrice, "SHORT");
 
-    recordCloseResult(symbol, position.id, action, pnl, slippagePct);
+    const absSlipPct = Math.abs(slippagePct);
+    recordCloseResult(symbol, position.id, action, pnl, absSlipPct);
     logTradeEvent({
       symbol, actionType: action, account: "shortlab",
       side: "SHORT", positionId: position.id, qty: closingQty,
       notional, partialNotionalUsd: notional,
       entryPrice: position.entryPrice, entryMark: position.entryPrice,
       price: exitPrice, mark: markPrice, fee,
-      slippagePct, tpMovePct,
+      slippagePct: absSlipPct, tpMovePct,
       estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: (position.entryPrice - exitPrice) * closingQty,
       realizedPnl: pnl, unrealizedPnl: position.unrealizedPnl,

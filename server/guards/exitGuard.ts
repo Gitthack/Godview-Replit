@@ -218,28 +218,30 @@ export function tryClose(positionId: string, symbol: string, actionType: string,
 export const canClose = tryClose;
 
 export function recordOpenResult(symbol: string, slippagePct: number): void {
-  if (Math.abs(slippagePct) > MAX_ENTRY_SLIPPAGE_PCT) {
+  const absSlip = Math.abs(slippagePct);
+  if (absSlip > MAX_ENTRY_SLIPPAGE_PCT) {
     blacklist.set(symbol, {
       symbol,
-      reason: `Entry slippage ${(slippagePct * 100).toFixed(3)}% > ${MAX_ENTRY_SLIPPAGE_PCT}%`,
+      reason: `Entry slippage ${absSlip.toFixed(3)}% > ${MAX_ENTRY_SLIPPAGE_PCT}%`,
       expiresAt: Date.now() + BLACKLIST_ENTRY_SLIPPAGE_MS,
       createdAt: Date.now(),
     });
     saveBlacklist();
-    console.warn(`[GUARD] Blacklisted ${symbol}: entry slippage ${(slippagePct * 100).toFixed(3)}%`);
+    console.warn(`[GUARD] Blacklisted ${symbol}: entry slippage ${absSlip.toFixed(3)}%`);
   }
 }
 
 export function recordCloseResult(symbol: string, positionId: string, actionType: string, pnl: number, slippagePct: number): void {
-  if (Math.abs(slippagePct) > MAX_EXIT_SLIPPAGE_PCT) {
+  const absSlip = Math.abs(slippagePct);
+  if (absSlip > MAX_EXIT_SLIPPAGE_PCT) {
     blacklist.set(symbol, {
       symbol,
-      reason: `Exit slippage ${slippagePct.toFixed(3)}% > ${MAX_EXIT_SLIPPAGE_PCT}%`,
+      reason: `Exit slippage ${absSlip.toFixed(3)}% > ${MAX_EXIT_SLIPPAGE_PCT}%`,
       expiresAt: Date.now() + BLACKLIST_EXIT_SLIPPAGE_MS,
       createdAt: Date.now(),
     });
     saveBlacklist();
-    console.warn(`[GUARD] Blacklisted ${symbol}: exit slippage ${slippagePct.toFixed(3)}%`);
+    console.warn(`[GUARD] Blacklisted ${symbol}: exit slippage ${absSlip.toFixed(3)}%`);
   }
 
   if (pnl < 0) {
