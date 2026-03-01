@@ -47,8 +47,11 @@ Shared guardrails for paper trading (InTeL v2 + Short Lab only), ensuring:
 ### Slippage Measurement
 Paper-V2 now uses `getExecutionPrice()` from `server/binance.ts` for all opens/closes, producing real slippage from order book simulation. Both `closePositionPartial` and `closePositionFull` take a `decisionPrice` (mark at time of decision) and compute `fillPrice` via order book, logging both. All slippage values are normalized to absolute values before logging and blacklist checks.
 
+### Position Status & Exit Flags
+Positions now include `status` ("OPEN"|"CLOSED"), `closedAt` timestamp, and `exitFlags` (didSTOP, didTP1, didTP2, didRUNNER, didOVERHEAT, didSTALL, didDUST). On full close, `qtyRemaining` is set to 0, `status` to "CLOSED", and the appropriate exit flag is set. The `processExitPlan()` guard at entry checks `status === "CLOSED" || exitFlags?.didSTOP` and refuses to process further exits, preventing repeated stop-loss closes for the same position.
+
 ### Structured Trade Logging (`server/guards/tradeLogger.ts`)
-All trade events are logged to `logs/trades.jsonl` with fields including: `schemaVersion` (2), `engineVersion` ("v2"), `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice).
+All trade events are logged to `logs/trades.jsonl` with fields including: `schemaVersion` (2), `engineVersion` ("v2"), `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice), `cashDeltaUsd` (cash flow: negative on OPEN, positive on CLOSE).
 
 ### Log Rotation & Reporting
 -   **Split Script** (`server/scripts/splitTradesLog.ts`): Separates legacy spam (_BLOCKED, HARNESS_) from clean trade entries. Run: `npx tsx server/scripts/splitTradesLog.ts`.
@@ -64,7 +67,7 @@ Aggressive caching and polling for market data, with varying refresh rates for t
 -   **Usage**: Primarily for `equity_snapshots` for P&L calculations; paper trading state is in-memory.
 
 ### Daily P&L Dashboard
-Real-time monitoring of paper trading accounts, providing P&L, return %, equity curves, drawdown, and risk alerts. Includes a monthly summary view with reconciliation: `explainedDelta = realizedPnl + unrealizedPnl - fees + depositsWithdrawals`, showing all terms explicitly. Open positions count and unrealized P&L pulled from live engine state (`getState().positions`).
+Real-time monitoring of paper trading accounts, providing P&L, return %, equity curves, drawdown, and risk alerts. Includes a monthly summary view with reconciliation: `explainedDelta = cashDelta + unrealizedDelta`, where `cashDelta = cashEnd - cashStart` and `unrealizedDelta = unrealizedEnd - unrealizedStart` (both from snapshots + live engine). For current month, uses live engine equity/cash. `REPORT_VERSION = "recon-v3"`. Open positions count and unrealized P&L pulled from live engine state (`getState().positions`).
 
 ### Strategy Optimizer Pro
 A two-stage optimization system for LONG/SHORT strategies with anti-overfitting mechanisms:

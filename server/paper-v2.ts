@@ -549,6 +549,12 @@ class PaperV2TradingEngine {
   private async processExitPlan(symbol: string, currentPrice: number, candleTime: number): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position || position.qtyRemaining <= 0) return;
+    if (position.status === "CLOSED" || position.exitFlags?.didSTOP) {
+      console.log(`[PAPER-V2] ${symbol}: Skipping exit plan - position already closed [${position.id}] status=${position.status} didSTOP=${position.exitFlags?.didSTOP}`);
+      this.positions.delete(symbol);
+      this.klineCache.delete(symbol);
+      return;
+    }
     
     const priceDiffPct = Math.abs((currentPrice - position.entryPrice) / position.entryPrice) * 100;
     if (priceDiffPct > 500) {
@@ -871,6 +877,9 @@ class PaperV2TradingEngine {
       entryMode,
       currentRegime: regime,
       source: "AUTO" as const,
+      status: "OPEN",
+      exitFlags: {},
+      marginUsed: marginRequired,
     };
 
     this.positions.set(symbol, position);
@@ -898,6 +907,7 @@ class PaperV2TradingEngine {
       : 0;
     recordOpenResult(symbol, openSlippagePct);
 
+    const openCashDelta = -(marginRequired + fee);
     logTradeEvent({
       symbol, actionType: "OPEN", account: "paper-v2",
       side: "LONG", positionId: position.id, qty, notional: actualNotional,
@@ -908,7 +918,9 @@ class PaperV2TradingEngine {
       estimatedCostUsd: actualNotional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: 0,
       realizedPnl: null,
-      unrealizedPnl: 0, reason: position.signalReason, mode: entryMode,
+      unrealizedPnl: 0,
+      cashDeltaUsd: openCashDelta,
+      reason: position.signalReason, mode: entryMode,
       indicators: { ema10, ema20, rsi: 0, dist20: ema20 > 0 ? (entryPrice - ema20) / ema20 : 0 },
       guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
     });
@@ -1006,6 +1018,7 @@ class PaperV2TradingEngine {
     this.scheduleSave();
 
     const absSlipPct = Math.abs(slippagePct);
+    const closeCashDelta = marginReleased + netPnl;
     recordCloseResult(symbol, position.id, tpLevel, netPnl, absSlipPct);
     logTradeEvent({
       symbol, actionType: `CLOSE_${tpLevel || "PARTIAL"}`, account: "paper-v2",
@@ -1018,6 +1031,7 @@ class PaperV2TradingEngine {
       estimatedCostUsd: guardResult?.estimatedCostUsd || 0,
       expectedProfitUsd: guardResult?.expectedProfitUsd || pnl,
       realizedPnl: netPnl, unrealizedPnl: position.unrealizedPnl,
+      cashDeltaUsd: closeCashDelta,
       reason, mode: position.entryMode,
       indicators: indicators || { ema10: 0, ema20: 0, rsi: 0, dist20: 0 },
       guardrail: {
@@ -1099,6 +1113,7 @@ class PaperV2TradingEngine {
     this.trades.push(trade);
 
     const absSlipPct = Math.abs(slippagePct);
+    const fullCloseCashDelta = marginReleased + netPnl;
     recordCloseResult(symbol, position.id, "FULL", netPnl, absSlipPct);
     logTradeEvent({
       symbol, actionType: "CLOSE_FULL", account: "paper-v2",
@@ -1110,10 +1125,25 @@ class PaperV2TradingEngine {
       estimatedCostUsd: closeNotional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: pnl,
       realizedPnl: netPnl, unrealizedPnl: 0,
+      cashDeltaUsd: fullCloseCashDelta,
       reason, mode: position.entryMode,
       indicators: indicators || { ema10: 0, ema20: 0, rsi: 0, dist20: 0 },
       guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
     });
+
+    position.qtyRemaining = 0;
+    position.status = "CLOSED";
+    position.closedAt = Date.now();
+
+    const exitType = reason.includes("Stop loss") ? "didSTOP"
+      : reason.includes("Overheat") ? "didOVERHEAT"
+      : reason.includes("RUNNER") ? "didRUNNER"
+      : reason.includes("STALL") ? "didSTALL"
+      : reason.includes("dust") || reason.includes("minimum") ? "didDUST"
+      : null;
+    if (exitType && position.exitFlags) {
+      (position.exitFlags as any)[exitType] = true;
+    }
 
     this.positions.delete(symbol);
     this.klineCache.delete(symbol);

@@ -95,6 +95,17 @@ export interface ExitPlanState {
 
 export type TradeSource = "AUTO" | "MANUAL";
 
+export interface PositionExitFlags {
+  didSTOP?: boolean;
+  didTP1?: boolean;
+  didTP2?: boolean;
+  didRUNNER?: boolean;
+  didOVERHEAT?: boolean;
+  didSTALL?: boolean;
+  didTIME?: boolean;
+  didDUST?: boolean;
+}
+
 export interface Position {
   id: string;
   symbol: string;
@@ -110,11 +121,15 @@ export interface Position {
   stopLossPrice: number;
   takeProfitPrice: number;
   openedAt: number;
+  closedAt?: number;
   signalReason: string;
   exitPlan: ExitPlanState;
   entryMode: EntryMode;
   currentRegime: Regime;
   source: TradeSource;
+  status?: "OPEN" | "CLOSED";
+  exitFlags?: PositionExitFlags;
+  marginUsed?: number;
   slPct?: number;
   tpPct?: number;
 }

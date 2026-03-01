@@ -647,6 +647,7 @@ class ShortLabEngine {
     this.scheduleSave();
 
     recordOpenResult(symbol, Math.abs(slippagePct));
+    const slOpenCashDelta = -(margin + fee);
     logTradeEvent({
       symbol, actionType: `OPEN_${mode}`, account: "shortlab",
       side: "SHORT", positionId: position.id, qty, notional,
@@ -657,6 +658,7 @@ class ShortLabEngine {
       estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: 0,
       realizedPnl: null, unrealizedPnl: 0,
+      cashDeltaUsd: slOpenCashDelta,
       reason, mode, indicators: { ema10: ind.ema10, ema20: ind.ema20, rsi: ind.rsi, dist20: (markPrice - ind.ema20) / ind.ema20 },
       guardrail: { allowed: true, blockedBy: null, costEstimate: null, expectedProfit: null },
     });
@@ -840,6 +842,7 @@ class ShortLabEngine {
     const tpMovePct = computeTpMovePct(position.entryPrice, exitPrice, "SHORT");
 
     const absSlipPct = Math.abs(slippagePct);
+    const slCloseCashDelta = marginReturn + pnl;
     recordCloseResult(symbol, position.id, action, pnl, absSlipPct);
     logTradeEvent({
       symbol, actionType: action, account: "shortlab",
@@ -851,6 +854,7 @@ class ShortLabEngine {
       estimatedCostUsd: notional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: (position.entryPrice - exitPrice) * closingQty,
       realizedPnl: pnl, unrealizedPnl: position.unrealizedPnl,
+      cashDeltaUsd: slCloseCashDelta,
       reason, mode: position.entryMode,
       indicators: { ema10: position.exitPlan.ema10, ema20: position.exitPlan.ema20, rsi: 0, dist20: 0 },
       guardrail: { allowed: true, blockedBy: null, costEstimate: notional * (this.settings.feeRate * 2 + 0.002 * 2), expectedProfit: (position.entryPrice - exitPrice) * closingQty },

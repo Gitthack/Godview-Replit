@@ -5,7 +5,7 @@ import { paperEngine } from "./paper";
 import { paperV2Engine } from "./paper-v2";
 import { shortLabEngine } from "./shortlab";
 
-export const REPORT_VERSION = "recon-v2";
+export const REPORT_VERSION = "recon-v3";
 
 const TIMEZONE = "Asia/Kuala_Lumpur";
 const SNAPSHOT_INTERVAL_MS = 30000;
@@ -364,6 +364,7 @@ export async function getMonthlySummary(account: string, month: string): Promise
     unrealizedPnl: number;
     fees: number;
     depositsWithdrawals: number;
+    sumCashDeltaUsd: number;
     residual: number;
     warning: string | null;
   };
@@ -546,13 +547,33 @@ export async function getMonthlySummary(account: string, month: string): Promise
   const unrealizedPnl = currentPositions.reduce((sum: number, p: any) => sum + (p.unrealizedPnl || 0), 0);
   const openPositionsCount = currentPositions.length;
 
+  const liveEquity = engineState.equity ?? endEquity;
+  const liveCash = engineState.cash ?? endEquity;
+
+  const isCurrentMonth = month === getDayKey().substring(0, 7);
+  if (isCurrentMonth) {
+    endEquity = liveEquity;
+  }
+
+  const cashStart = allSnapshots.length > 0 ? allSnapshots[0].cash : initialCapital;
+  const cashEnd = isCurrentMonth ? liveCash : (allSnapshots.length > 0 ? allSnapshots[allSnapshots.length - 1].cash : initialCapital);
+  const unrealizedStart = allSnapshots.length > 0 ? allSnapshots[0].unrealizedPnl : 0;
+  const cashDelta = cashEnd - cashStart;
+  const unrealizedDelta = unrealizedPnl - unrealizedStart;
+
+  const marginInOpenPositions = currentPositions.reduce((sum: number, p: any) => {
+    const mu = p.marginUsed || (p.notional / p.leverage);
+    return sum + mu;
+  }, 0);
+
   const equityDelta = endEquity - startEquity;
   const depositsWithdrawals = 0;
-  const explainedDelta = totalRealized + unrealizedPnl - totalFees + depositsWithdrawals;
+  const sumCashDeltaUsd = cashDelta;
+  const explainedDelta = cashDelta + unrealizedDelta + depositsWithdrawals;
   const residual = equityDelta - explainedDelta;
   const RECONCILE_EPSILON = 50;
   const warning = Math.abs(residual) > RECONCILE_EPSILON
-    ? `Residual $${residual.toFixed(2)} exceeds epsilon ($${RECONCILE_EPSILON}). Open: ${openPositionsCount}, uPnL: $${unrealizedPnl.toFixed(2)}, fees: $${totalFees.toFixed(2)}`
+    ? `Residual $${residual.toFixed(2)} exceeds epsilon ($${RECONCILE_EPSILON}). Open: ${openPositionsCount}, uPnL: $${unrealizedPnl.toFixed(2)}, sumCashDelta: $${sumCashDeltaUsd.toFixed(2)}, fees: $${totalFees.toFixed(2)}`
     : null;
 
   return {
@@ -574,7 +595,7 @@ export async function getMonthlySummary(account: string, month: string): Promise
     maxDrawdownPct,
     tradingDays,
     openPositionsCount,
-    reconciliation: { equityDelta, explainedDelta, realizedPnl: totalRealized, unrealizedPnl, fees: totalFees, depositsWithdrawals, residual, warning },
+    reconciliation: { equityDelta, explainedDelta, realizedPnl: totalRealized, unrealizedPnl, fees: totalFees, depositsWithdrawals, sumCashDeltaUsd, residual, warning },
     dailyBreakdown,
   };
 }

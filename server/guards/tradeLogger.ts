@@ -37,6 +37,7 @@ export interface TradeLogEntry {
   slippagePct: number;
   realizedPnl: number | null;
   unrealizedPnl: number;
+  cashDeltaUsd: number;
   reason: string;
   mode: string;
   indicators: {
@@ -101,6 +102,7 @@ export function logTradeEvent(entry: Partial<TradeLogEntry> & { symbol: string; 
     slippagePct: entry.slippagePct || 0,
     realizedPnl: entry.realizedPnl ?? null,
     unrealizedPnl: entry.unrealizedPnl || 0,
+    cashDeltaUsd: entry.cashDeltaUsd || 0,
     reason: entry.reason || "",
     mode: entry.mode || "",
     indicators: entry.indicators || { ema10: 0, ema20: 0, rsi: 0, dist20: 0 },

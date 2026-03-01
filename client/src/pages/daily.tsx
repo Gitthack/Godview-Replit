@@ -624,6 +624,7 @@ interface MonthlySummary {
     unrealizedPnl: number;
     fees: number;
     depositsWithdrawals: number;
+    sumCashDeltaUsd: number;
     residual: number;
     warning: string | null;
   };
@@ -646,11 +647,12 @@ function generateMonthlyLog(summary: MonthlySummary, accountName: string): strin
     lines.push("");
     lines.push(`--- Reconciliation ---`);
     lines.push(`Equity Delta:       ${r.equityDelta >= 0 ? "+" : ""}$${r.equityDelta.toFixed(2)}`);
-    lines.push(`  Realized P&L:     ${(r.realizedPnl ?? summary.realizedPnl) >= 0 ? "+" : ""}$${(r.realizedPnl ?? summary.realizedPnl).toFixed(2)}`);
+    lines.push(`  Sum Cash Delta:   ${(r.sumCashDeltaUsd ?? 0) >= 0 ? "+" : ""}$${(r.sumCashDeltaUsd ?? 0).toFixed(2)}`);
     lines.push(`  Unrealized P&L:   ${(r.unrealizedPnl ?? 0) >= 0 ? "+" : ""}$${(r.unrealizedPnl ?? 0).toFixed(2)}`);
-    lines.push(`  Fees:             -$${(r.fees ?? summary.fees).toFixed(2)}`);
     lines.push(`  Deposits/Wdrwls:  $${(r.depositsWithdrawals ?? 0).toFixed(2)}`);
-    lines.push(`Explained Delta:    ${r.explainedDelta >= 0 ? "+" : ""}$${r.explainedDelta.toFixed(2)} (realized + unrealized - fees + deposits)`);
+    lines.push(`Explained Delta:    ${r.explainedDelta >= 0 ? "+" : ""}$${r.explainedDelta.toFixed(2)} (sumCashDelta + unrealized + deposits)`);
+    lines.push(`  (Realized P&L:    ${(r.realizedPnl ?? summary.realizedPnl) >= 0 ? "+" : ""}$${(r.realizedPnl ?? summary.realizedPnl).toFixed(2)})`);
+    lines.push(`  (Fees:            -$${(r.fees ?? summary.fees).toFixed(2)})`);
     lines.push(`Residual:           ${r.residual >= 0 ? "+" : ""}$${r.residual.toFixed(2)}`);
     if (r.warning) {
       lines.push(`WARNING: ${r.warning}`);

@@ -1,0 +1,51 @@
+You are working inside my Replit repo. Do NOT ask questions. Fix the remaining two issues:
+(1) Large reconciliation residual due to equity vs PnL accounting mismatch.
+(2) Repeated stop-loss closes for the same symbol/position (0G closed 3 times).
+
+========================================
+Fix 1 — Reconciliation must use CASHFLOW (not only PnL)
+========================================
+Problem:
+- Equity Delta does not match realized/unrealized/fees, residual is huge.
+Likely cause:
+- Equity changes on OPEN due to capital allocation/margin usage, but report only sums CLOSE PnL.
+Required change:
+A) Add `cashDeltaUsd` to tradeLogger events for paper-v2 and shortlab:
+   - On OPEN: cashDeltaUsd = -capitalAllocatedUsd (use the same “Capital: $1000.00” value or actual margin used)
+   - On CLOSE_*: cashDeltaUsd = +capitalReleasedUsd + realizedPnlUsd - feeUsd
+   - On partial closes: released capital should be proportional to the closed fraction.
+B) Update daily/monthly reconciliation to:
+   equityDelta = equityEnd - equityStart
+   explainedDelta = sum(cashDeltaUsd) + unrealizedPnlEnd   (if your equity includes unrealized)
+   residual = equityDelta - explainedDelta
+C) Print both:
+   - sumCashDeltaUsd
+   - unrealizedEndUsd
+so residual can be interpreted.
+D) Ensure the reconciliation now has residual near 0 (within epsilon) for 2026-03-01.
+
+========================================
+Fix 2 — Stop-loss must be ONCE and FULL-CLOSE
+========================================
+Problem:
+- 0G triggers stop-loss multiple times minutes apart => position not marked closed or qtyRemaining not zero.
+Required change:
+A) In the stop-loss handler, enforce:
+   - Always FULL CLOSE the position (100% remaining qty).
+   - After successful close submission, set:
+     position.qtyRemaining = 0
+     position.status = "CLOSED"
+     position.exitFlags.didSTOP = true
+     position.closedAt = now
+B) Add a guard at the start of every exit path:
+   - If position.qtyRemaining <= 0 OR position.status=="CLOSED" OR didSTOP==true:
+     do not attempt any further closes.
+C) Ensure logs include positionId for ALL CLOSE_* lines, and include a final “CLOSED” state marker.
+
+Verification:
+- Re-run the monthly report for 2026-03-01.
+- Confirm:
+  1) residual drops dramatically (near 0) because OPEN cash outflow is accounted for.
+  2) 0G no longer has multiple stop-loss CLOSE entries; at most one stop-loss close per positionId.
+
+List changed files and show proof output (reconciliation lines + 0G close lines with positionId).
