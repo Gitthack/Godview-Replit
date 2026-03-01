@@ -619,6 +619,10 @@ interface MonthlySummary {
   reconciliation: {
     equityDelta: number;
     explainedDelta: number;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    fees: number;
+    depositsWithdrawals: number;
     residual: number;
     warning: string | null;
   };
@@ -640,11 +644,15 @@ function generateMonthlyLog(summary: MonthlySummary, accountName: string): strin
     const r = summary.reconciliation;
     lines.push("");
     lines.push(`--- Reconciliation ---`);
-    lines.push(`Equity Delta:    ${r.equityDelta >= 0 ? "+" : ""}$${r.equityDelta.toFixed(2)}`);
-    lines.push(`Explained Delta: ${r.explainedDelta >= 0 ? "+" : ""}$${r.explainedDelta.toFixed(2)} (realized + unrealized)`);
-    lines.push(`Residual:        ${r.residual >= 0 ? "+" : ""}$${r.residual.toFixed(2)}`);
+    lines.push(`Equity Delta:       ${r.equityDelta >= 0 ? "+" : ""}$${r.equityDelta.toFixed(2)}`);
+    lines.push(`  Realized P&L:     ${(r.realizedPnl ?? summary.realizedPnl) >= 0 ? "+" : ""}$${(r.realizedPnl ?? summary.realizedPnl).toFixed(2)}`);
+    lines.push(`  Unrealized P&L:   ${(r.unrealizedPnl ?? 0) >= 0 ? "+" : ""}$${(r.unrealizedPnl ?? 0).toFixed(2)}`);
+    lines.push(`  Fees:             -$${(r.fees ?? summary.fees).toFixed(2)}`);
+    lines.push(`  Deposits/Wdrwls:  $${(r.depositsWithdrawals ?? 0).toFixed(2)}`);
+    lines.push(`Explained Delta:    ${r.explainedDelta >= 0 ? "+" : ""}$${r.explainedDelta.toFixed(2)} (realized + unrealized - fees + deposits)`);
+    lines.push(`Residual:           ${r.residual >= 0 ? "+" : ""}$${r.residual.toFixed(2)}`);
     if (r.warning) {
-      lines.push(`⚠ ${r.warning}`);
+      lines.push(`WARNING: ${r.warning}`);
     }
   }
 

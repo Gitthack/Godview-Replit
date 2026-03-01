@@ -357,6 +357,10 @@ export async function getMonthlySummary(account: string, month: string): Promise
   reconciliation: {
     equityDelta: number;
     explainedDelta: number;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    fees: number;
+    depositsWithdrawals: number;
     residual: number;
     warning: string | null;
   };
@@ -534,16 +538,18 @@ export async function getMonthlySummary(account: string, month: string): Promise
     }
   }
 
-  const openPositions = engine.getState().openPositions || [];
-  const unrealizedPnl = openPositions.reduce((sum: number, p: any) => sum + (p.unrealizedPnl || 0), 0);
-  const openPositionsCount = openPositions.length;
+  const engineState = engine.getState();
+  const currentPositions = engineState.positions || [];
+  const unrealizedPnl = currentPositions.reduce((sum: number, p: any) => sum + (p.unrealizedPnl || 0), 0);
+  const openPositionsCount = currentPositions.length;
 
   const equityDelta = endEquity - startEquity;
-  const explainedDelta = totalRealized + unrealizedPnl;
+  const depositsWithdrawals = 0;
+  const explainedDelta = totalRealized + unrealizedPnl - totalFees + depositsWithdrawals;
   const residual = equityDelta - explainedDelta;
   const RECONCILE_EPSILON = 50;
   const warning = Math.abs(residual) > RECONCILE_EPSILON
-    ? `Residual $${residual.toFixed(2)} exceeds epsilon ($${RECONCILE_EPSILON}). Open positions: ${openPositionsCount}, uPnL: $${unrealizedPnl.toFixed(2)}`
+    ? `Residual $${residual.toFixed(2)} exceeds epsilon ($${RECONCILE_EPSILON}). Open: ${openPositionsCount}, uPnL: $${unrealizedPnl.toFixed(2)}, fees: $${totalFees.toFixed(2)}`
     : null;
 
   return {
@@ -564,7 +570,7 @@ export async function getMonthlySummary(account: string, month: string): Promise
     maxDrawdownPct,
     tradingDays,
     openPositionsCount,
-    reconciliation: { equityDelta, explainedDelta, residual, warning },
+    reconciliation: { equityDelta, explainedDelta, realizedPnl: totalRealized, unrealizedPnl, fees: totalFees, depositsWithdrawals, residual, warning },
     dailyBreakdown,
   };
 }

@@ -595,7 +595,7 @@ class PaperV2TradingEngine {
         return;
       }
       await this.closePositionFull(symbol, position.stopLossPrice, 
-        `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)}`, indicators);
+        `Stop loss hit: mark=${currentPrice.toFixed(6)} <= SL=${position.stopLossPrice.toFixed(6)} [${position.id}]`, indicators);
       return;
     }
 
@@ -690,6 +690,15 @@ class PaperV2TradingEngine {
           return;
         }
       } else if (position.qtyRemaining > 0 && position.qtyRemaining * currentPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
+        const stallFullGuard = tryClose(position.id, symbol, "CLOSE_STALL_FULL", {
+          symbol, positionId: position.id, action: "CLOSE_FULL", tpLevel: "STALL",
+          entryPrice: position.entryPrice, exitPrice: currentPrice, qty: position.qtyRemaining,
+          feeRate: this.settings.feeRate, side: "LONG",
+        });
+        if (!stallFullGuard.allowed) {
+          console.log(`[PAPER-V2] ${symbol}: STALL full blocked - ${stallFullGuard.reason}`);
+          return;
+        }
         await this.closePositionFull(symbol, currentPrice,
           `STALL EXIT (full): remaining notional too small. EMA20=${ema20.toFixed(6)}`, indicators);
         return;
@@ -958,14 +967,15 @@ class PaperV2TradingEngine {
     await this.saveTrade(trade);
     this.scheduleSave();
 
-    recordCloseResult(symbol, position.id, tpLevel, netPnl, slippagePct);
+    const absSlipPct = Math.abs(slippagePct);
+    recordCloseResult(symbol, position.id, tpLevel, netPnl, absSlipPct);
     logTradeEvent({
       symbol, actionType: `CLOSE_${tpLevel || "PARTIAL"}`, account: "paper-v2",
       side: "LONG", positionId: position.id, qty: actualSellQty,
       notional: closeNotional, partialNotionalUsd: closeNotional,
       entryPrice: position.entryPrice, entryMark: position.entryPrice,
       price: fillPrice, mark: decisionPrice, fee,
-      slippagePct,
+      slippagePct: absSlipPct,
       tpMovePct: guardResult?.tpMovePct || computeTpMovePct(position.entryPrice, fillPrice, "LONG"),
       estimatedCostUsd: guardResult?.estimatedCostUsd || 0,
       expectedProfitUsd: guardResult?.expectedProfitUsd || pnl,
@@ -989,7 +999,14 @@ class PaperV2TradingEngine {
     }).catch(() => {});
 
     if (position.qtyRemaining <= this.settings.exitPlan.minQty || position.qtyRemaining * fillPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
-      await this.closePositionFull(symbol, fillPrice, "Remaining qty/notional below minimum - full exit", indicators);
+      const dustGuard = tryClose(position.id, symbol, "CLOSE_DUST", {
+        symbol, positionId: position.id, action: "CLOSE_FULL", tpLevel: "DUST",
+        entryPrice: position.entryPrice, exitPrice: fillPrice, qty: position.qtyRemaining,
+        feeRate: this.settings.feeRate, side: "LONG",
+      });
+      if (dustGuard.allowed) {
+        await this.closePositionFull(symbol, fillPrice, "Remaining qty/notional below minimum - full exit", indicators);
+      }
     }
   }
 
@@ -1040,14 +1057,15 @@ class PaperV2TradingEngine {
 
     this.trades.push(trade);
 
-    recordCloseResult(symbol, position.id, "FULL", netPnl, slippagePct);
+    const absSlipPct = Math.abs(slippagePct);
+    recordCloseResult(symbol, position.id, "FULL", netPnl, absSlipPct);
     logTradeEvent({
       symbol, actionType: "CLOSE_FULL", account: "paper-v2",
       side: "LONG", positionId: position.id, qty: remainingQty,
       notional: closeNotional, partialNotionalUsd: closeNotional,
       entryPrice: position.entryPrice, entryMark: position.entryPrice,
       price: fillPrice, mark: decisionPrice, fee,
-      slippagePct, tpMovePct,
+      slippagePct: absSlipPct, tpMovePct,
       estimatedCostUsd: closeNotional * (this.settings.feeRate * 2 + 0.002 * 2),
       expectedProfitUsd: pnl,
       realizedPnl: netPnl, unrealizedPnl: 0,

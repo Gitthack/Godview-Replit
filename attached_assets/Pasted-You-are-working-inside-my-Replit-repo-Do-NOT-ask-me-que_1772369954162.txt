@@ -1,0 +1,40 @@
+You are working inside my Replit repo. Do NOT ask me questions. Fix report reconciliation + open positions counting + ensure stop-loss closes always go through unified tryClose dedup + normalize slippage.
+
+Fix A — Reconciliation formula
+- In monthly/daily report generator, change:
+  explainedDelta = realized + unrealized
+  to:
+  explainedDelta = realized + unrealized - fees + depositsWithdrawals
+- Print all terms explicitly.
+- Recompute residual using the corrected explainedDelta.
+
+Fix B — Open positions and Unrealized P&L are wrong
+- The report currently prints “0 open” even when there are OPEN trades without a matching CLOSE (e.g. BICO on 2026-03-01).
+- Implement one of these (pick easiest based on repo structure):
+  Option 1: Pull open positions from the same in-memory/persisted position store used by paper-v2 engine at report time.
+  Option 2: Rebuild open positions from logs for the time window:
+    - Track per positionId: OPEN adds qty, CLOSE_* subtracts qty
+    - Any remaining qty>0 at end-of-day is open
+    - Compute unrealized using latest mark (or last known mark in logs) - entryPrice
+- Ensure “open count” and unrealizedPnL reflect reality.
+
+Fix C — Duplicate stop-loss close still happens (0G closed twice within 5s)
+- Ensure ALL close paths route through tryClose() (especially stop-loss / risk engine).
+- Add a hard assertion/log in stop-loss path:
+  - If a close is about to be submitted without passing through tryClose, throw or log ERROR and block it.
+- Ensure dedup key is `${positionId}:EXIT:${bucket}` and bucket is 5s.
+- Add `positionId` to every CLOSE log line so duplicates can be traced.
+
+Fix D — Slippage normalization
+- Ensure `slippagePct` written to logs is ALWAYS absolute value (cost).
+- If you want, also write `slippageSignedPct` for debugging, but blacklist must use abs.
+- Verify that blacklist triggers when abs(slippagePct) > thresholds.
+
+After implementing:
+- Re-run the monthly report for 2026-03-01 and show:
+  1) explainedDelta includes fees
+  2) open positions count is non-zero if there are unmatched OPENs
+  3) unrealizedPnL is non-zero when open positions exist
+  4) no duplicate CLOSE events for the same position within 5 seconds (0G case should become BLOCKED on the second attempt)
+
+List changed files and show sample output proving the fixes.

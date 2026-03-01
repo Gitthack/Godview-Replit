@@ -35,15 +35,16 @@ Sophisticated exit strategies with cost-aware gates, including:
 
 ### Exit Guard System (`server/guards/exitGuard.ts`)
 Shared guardrails for paper trading (InTeL v2 + Short Lab only), ensuring:
--   **Unified Dedup**: Single `tryClose()` function for ALL close paths. Dedup key is `${positionId}:EXIT:${5s_bucket}` — any close attempt locks the position for 5s regardless of action type (TP1, TP2, STOP, RUNNER, OVERHEAT, TIME).
+-   **Unified Dedup**: Single `tryClose()` function for ALL close paths (TP1, TP2, STOP, RUNNER, OVERHEAT, TIME, STALL_FULL, DUST). Dedup key is `${positionId}:EXIT:${5s_bucket}` — any close attempt locks the position for 5s regardless of action type.
+-   **Complete Coverage**: Every close path calls `tryClose()` before executing, including stop-loss, stall full exits, and dust cleanup after partial closes.
 -   **TP1 Pre-Check**: `tpMovePct` is computed before calling guard. If < `MIN_TP1_MOVE_PCT` (0.6%), TP1 is skipped entirely (no guard call, no log spam). Throttled debug log every 5 minutes.
 -   **Entry Missing Guard**: If `entryPrice <= 0`, all partial exits are blocked for the position.
 -   **Cost-Aware Gate**: Blocks unprofitable partial closes (profit < 3x estimated cost). Only applies to TP1/TP2/STALL actions.
--   **Slippage Guard**: Triggers symbol blacklisting (48h) for excessive slippage (entry >0.30%, exit >0.50%).
+-   **Slippage Guard**: Triggers symbol blacklisting (48h) for excessive slippage (entry >0.30%, exit >0.50%). Uses `Math.abs(slippagePct)` consistently.
 -   **Cooldown**: 30-minute cooldown after losing trades.
 
 ### Slippage Measurement
-Paper-V2 now uses `getExecutionPrice()` from `server/binance.ts` for all opens/closes, producing real slippage from order book simulation. Both `closePositionPartial` and `closePositionFull` take a `decisionPrice` (mark at time of decision) and compute `fillPrice` via order book, logging both.
+Paper-V2 now uses `getExecutionPrice()` from `server/binance.ts` for all opens/closes, producing real slippage from order book simulation. Both `closePositionPartial` and `closePositionFull` take a `decisionPrice` (mark at time of decision) and compute `fillPrice` via order book, logging both. All slippage values are normalized to absolute values before logging and blacklist checks.
 
 ### Structured Trade Logging (`server/guards/tradeLogger.ts`)
 All trade events are logged to `logs/trades.jsonl` with fields including: `schemaVersion` (2), `engineVersion` ("v2"), `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice).
@@ -62,7 +63,7 @@ Aggressive caching and polling for market data, with varying refresh rates for t
 -   **Usage**: Primarily for `equity_snapshots` for P&L calculations; paper trading state is in-memory.
 
 ### Daily P&L Dashboard
-Real-time monitoring of paper trading accounts, providing P&L, return %, equity curves, drawdown, and risk alerts. Includes a monthly summary view.
+Real-time monitoring of paper trading accounts, providing P&L, return %, equity curves, drawdown, and risk alerts. Includes a monthly summary view with reconciliation: `explainedDelta = realizedPnl + unrealizedPnl - fees + depositsWithdrawals`, showing all terms explicitly. Open positions count and unrealized P&L pulled from live engine state (`getState().positions`).
 
 ### Strategy Optimizer Pro
 A two-stage optimization system for LONG/SHORT strategies with anti-overfitting mechanisms:
