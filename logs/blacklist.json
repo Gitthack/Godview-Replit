@@ -1,17 +1,5 @@
 [
   {
-    "symbol": "APRUSDT",
-    "reason": "Exit slippage 105.652% > 0.5%",
-    "expiresAt": 1772324047054,
-    "createdAt": 1772151247054
-  },
-  {
-    "symbol": "VELVETUSDT",
-    "reason": "Exit slippage 0.788% > 0.5%",
-    "expiresAt": 1772343355506,
-    "createdAt": 1772170555506
-  },
-  {
     "symbol": "GRASSUSDT",
     "reason": "Exit slippage 9.917% > 0.5%",
     "expiresAt": 1772439862889,
@@ -28,5 +16,17 @@
     "reason": "Exit slippage 2.275% > 0.5%",
     "expiresAt": 1772439863610,
     "createdAt": 1772267063610
+  },
+  {
+    "symbol": "XNYUSDT",
+    "reason": "Exit slippage 0.525% > 0.5%",
+    "expiresAt": 1772514062667,
+    "createdAt": 1772341262667
+  },
+  {
+    "symbol": "GWEIUSDT",
+    "reason": "Exit slippage 3.748% > 0.5%",
+    "expiresAt": 1772532439701,
+    "createdAt": 1772359639701
   }
 ]
