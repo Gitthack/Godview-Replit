@@ -127,7 +127,7 @@ export interface Position {
   entryMode: EntryMode;
   currentRegime: Regime;
   source: TradeSource;
-  status?: "OPEN" | "CLOSED";
+  status?: "OPEN" | "CLOSING" | "CLOSED";
   exitFlags?: PositionExitFlags;
   marginUsed?: number;
   slPct?: number;
@@ -666,6 +666,7 @@ export interface ShortLabSettings {
 export interface ShortLabExitPlan {
   tp1Done: boolean;
   tp2Done: boolean;
+  stallDone?: boolean;
   runnerMode: boolean;
   demandLow: number;
   structureStop: number;
@@ -673,6 +674,7 @@ export interface ShortLabExitPlan {
   barsHeld: number;
   originalQty: number;
   lastActionCandleTime: number;
+  lastRunnerCandleTime?: number;
   ema10: number;
   ema20: number;
 }
@@ -731,6 +733,15 @@ export type InsertShortLabTrade = z.infer<typeof insertShortLabTradeSchema>;
 export type InsertShortLabPosition = z.infer<typeof insertShortLabPositionSchema>;
 export type InsertShortLabAccountState = z.infer<typeof insertShortLabAccountStateSchema>;
 
+export interface ShortLabExitFlags {
+  didSTOP?: boolean;
+  didTP1?: boolean;
+  didTP2?: boolean;
+  didRUNNER?: boolean;
+  didSTALL?: boolean;
+  didTIME?: boolean;
+}
+
 export interface ShortLabPosition {
   id: string;
   symbol: string;
@@ -745,9 +756,12 @@ export interface ShortLabPosition {
   unrealizedPnlPercent: number;
   stopLossPrice: number;
   openedAt: number;
+  closedAt?: number;
   signalReason: string;
   entryMode: ShortLabEntryMode;
   exitPlan: ShortLabExitPlan;
+  status?: "OPEN" | "CLOSING" | "CLOSED";
+  exitFlags?: ShortLabExitFlags;
 }
 
 export interface ShortLabTrade {

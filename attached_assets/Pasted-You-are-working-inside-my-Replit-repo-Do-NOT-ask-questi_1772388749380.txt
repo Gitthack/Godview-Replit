@@ -1,0 +1,29 @@
+You are working inside my Replit repo. Do NOT ask questions. Fix repeated exits by enforcing positionId + terminal state machine for ALL close paths (STOP/STALL/RUNNER/TP1/TP2/OVERHEAT/TIME).
+
+Goals:
+1) Every CLOSE_* event MUST include [positionId] in the reason string and in the structured JSONL fields.
+   - If positionId is missing at close time, BLOCK the close and log ERROR "MISSING_POSITION_ID_CLOSE_BLOCKED".
+2) Implement terminal state machine on each position:
+   - status: "OPEN" | "CLOSING" | "CLOSED"
+   - qtyRemaining: number
+   - exitFlags: { didSTOP, didSTALL, didRUNNER, didTP1, didTP2, didOVERHEAT, didTIME }
+3) Hard rules:
+   - If status != "OPEN" or qtyRemaining <= 0 => no exit action is allowed.
+   - If didSTOP==true => block all other exits.
+   - STOP loss must FULL CLOSE the remaining qty in one action:
+     - set status="CLOSING" immediately after submitting close
+     - on close completion set qtyRemaining=0, status="CLOSED", didSTOP=true
+   - STALL is once-only: if didSTALL==true, do not execute STALL again.
+   - RUNNER is once-only per bar window: add a runnerCooldownBars (e.g. 5 bars) so you cannot fire RUNNER twice within a short interval.
+4) Ensure ALL exit triggers route through a single close router:
+   - requestClose(positionId, actionType, reason, qtyToClose)
+   - This router checks state machine rules, sets status flags, calls tryClose(), and logs.
+   - Remove/disable any legacy bypass that can create closes without positionId (this likely explains 3/01 0G duplicate closes).
+5) Verification:
+   - Re-run daily report for 2026-03-01 and confirm:
+     - 0G has at most one STOP close per positionId (no repeated closes minutes apart)
+     - RIVER RUNNER close fires at most once per positionId per cooldown window
+     - All CLOSE lines show [pos-xxx]
+   - If any close attempt is blocked due to state machine, log a clear BLOCKED event (not spam) with reason.
+
+List changed files and show proof by printing the relevant close lines for 0G and RIVER after the fix.

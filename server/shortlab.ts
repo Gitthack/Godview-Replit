@@ -160,6 +160,8 @@ class ShortLabEngine {
           signalReason: dbPos.signalReason,
           entryMode: dbPos.entryMode as ShortLabEntryMode,
           exitPlan: dbPos.exitPlan as ShortLabExitPlan,
+          status: "OPEN",
+          exitFlags: {},
         };
         this.positions.set(dbPos.symbol, position);
       }
@@ -611,6 +613,8 @@ class ShortLabEngine {
       openedAt: Date.now(),
       signalReason: reason,
       entryMode: mode,
+      status: "OPEN",
+      exitFlags: {},
       exitPlan: {
         tp1Done: false,
         tp2Done: false,
@@ -700,7 +704,7 @@ class ShortLabEngine {
       if (position.exitPlan.lastActionCandleTime === candleTime) continue;
 
       if (price >= position.stopLossPrice) {
-        await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_STOP", `SL hit: price=${price.toFixed(6)} >= stop=${position.stopLossPrice.toFixed(6)}`);
+        await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_STOP", `SL hit: price=${price.toFixed(6)} >= stop=${position.stopLossPrice.toFixed(6)} [${position.id}]`);
         continue;
       }
 
@@ -709,7 +713,7 @@ class ShortLabEngine {
 
       if (this.settings.enableTimeStop && barsHeld >= this.settings.timeStopBars && !position.exitPlan.tp1Done) {
         const closeQty = position.qtyRemaining * 0.5;
-        await this.closePosition(symbol, closeQty, price, "CLOSE_TIME", `TimeStop: ${barsHeld} bars, no TP1`);
+        await this.closePosition(symbol, closeQty, price, "CLOSE_TIME", `TimeStop: ${barsHeld} bars, no TP1 [${position.id}]`);
         position.exitPlan.lastActionCandleTime = candleTime;
         continue;
       }
@@ -723,7 +727,7 @@ class ShortLabEngine {
         if (touchEma20 || touchDemand) {
           const tp1Qty = position.exitPlan.originalQty * 0.5;
           const triggerReason = touchDemand ? `demand=${demandLow.toFixed(6)}` : `EMA20=${ema20.toFixed(6)}`;
-          await this.closePosition(symbol, tp1Qty, price, "CLOSE_TP1", `TP1: 50% @ ${price.toFixed(6)}, ${triggerReason}`);
+          await this.closePosition(symbol, tp1Qty, price, "CLOSE_TP1", `TP1: 50% @ ${price.toFixed(6)}, ${triggerReason} [${position.id}]`);
           position.exitPlan.tp1Done = true;
           position.exitPlan.lastActionCandleTime = candleTime;
           continue;
@@ -735,7 +739,7 @@ class ShortLabEngine {
 
         if (touchDemand) {
           const tp2Qty = position.exitPlan.originalQty * 0.3;
-          await this.closePosition(symbol, tp2Qty, price, "CLOSE_TP2", `TP2: 30% @ ${price.toFixed(6)}, demand=${demandLow.toFixed(6)}`);
+          await this.closePosition(symbol, tp2Qty, price, "CLOSE_TP2", `TP2: 30% @ ${price.toFixed(6)}, demand=${demandLow.toFixed(6)} [${position.id}]`);
           position.exitPlan.tp2Done = true;
           position.exitPlan.runnerMode = true;
           position.exitPlan.lastActionCandleTime = candleTime;
@@ -744,14 +748,25 @@ class ShortLabEngine {
       }
 
       if (position.exitPlan.runnerMode && position.qtyRemaining > 0) {
+        if (position.exitFlags?.didRUNNER) continue;
+
+        const RUNNER_COOLDOWN_BARS = 5;
+        const lastRunnerCandle = position.exitPlan.lastRunnerCandleTime || 0;
+        const barsSinceRunner = lastRunnerCandle > 0
+          ? Math.floor((candleTime - lastRunnerCandle) / (30 * 60 * 1000))
+          : RUNNER_COOLDOWN_BARS + 1;
+        if (barsSinceRunner < RUNNER_COOLDOWN_BARS) continue;
+
         if (close > ema20) {
-          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", `Runner exit: close=${close.toFixed(6)} > EMA20=${ema20.toFixed(6)}`);
+          position.exitPlan.lastRunnerCandleTime = candleTime;
+          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", `Runner exit: close=${close.toFixed(6)} > EMA20=${ema20.toFixed(6)} [${position.id}]`);
           position.exitPlan.lastActionCandleTime = candleTime;
           continue;
         }
 
         if (close > ema10) {
-          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", `Runner exit: close=${close.toFixed(6)} > EMA10=${ema10.toFixed(6)}`);
+          position.exitPlan.lastRunnerCandleTime = candleTime;
+          await this.closePosition(symbol, position.qtyRemaining, price, "CLOSE_RUNNER", `Runner exit: close=${close.toFixed(6)} > EMA10=${ema10.toFixed(6)} [${position.id}]`);
           position.exitPlan.lastActionCandleTime = candleTime;
           continue;
         }
@@ -768,6 +783,54 @@ class ShortLabEngine {
     position.unrealizedPnlPercent = (priceDiff / position.entryPrice) * 100 * position.leverage;
   }
 
+  private requestClose(
+    position: ShortLabPosition,
+    symbol: string,
+    actionType: string,
+    qtyToClose: number,
+  ): { allowed: boolean; reason: string } {
+    if (!position.id) {
+      console.error(`[SHORTLAB] MISSING_POSITION_ID_CLOSE_BLOCKED: ${symbol} ${actionType}`);
+      logTradeEvent({
+        symbol, actionType: "MISSING_POSITION_ID_CLOSE_BLOCKED", account: "shortlab",
+        side: "SHORT", positionId: "MISSING", qty: qtyToClose, notional: 0, partialNotionalUsd: 0,
+        entryPrice: position.entryPrice, entryMark: position.entryPrice,
+        price: position.markPrice, mark: position.markPrice, fee: 0,
+        slippagePct: 0, tpMovePct: 0, estimatedCostUsd: 0, expectedProfitUsd: 0,
+        realizedPnl: null, unrealizedPnl: 0,
+        reason: `MISSING_POSITION_ID_CLOSE_BLOCKED: ${actionType}`,
+        mode: position.entryMode,
+        indicators: { ema10: position.exitPlan.ema10, ema20: position.exitPlan.ema20, rsi: 0, dist20: 0 },
+        guardrail: { allowed: false, blockedBy: "MISSING_POSITION_ID", costEstimate: null, expectedProfit: null },
+      });
+      return { allowed: false, reason: "MISSING_POSITION_ID" };
+    }
+
+    if (position.status === "CLOSED") {
+      console.log(`[SHORTLAB] ${symbol}: BLOCKED ${actionType} - position CLOSED [${position.id}]`);
+      return { allowed: false, reason: `Position ${position.id} already CLOSED` };
+    }
+    if (position.status === "CLOSING") {
+      console.log(`[SHORTLAB] ${symbol}: BLOCKED ${actionType} - position CLOSING [${position.id}]`);
+      return { allowed: false, reason: `Position ${position.id} already CLOSING` };
+    }
+    if (position.qtyRemaining <= 0) {
+      console.log(`[SHORTLAB] ${symbol}: BLOCKED ${actionType} - qtyRemaining=0 [${position.id}]`);
+      return { allowed: false, reason: `Position ${position.id} qtyRemaining=0` };
+    }
+
+    if (position.exitFlags?.didSTOP) {
+      console.log(`[SHORTLAB] ${symbol}: BLOCKED ${actionType} - didSTOP=true [${position.id}]`);
+      return { allowed: false, reason: `Position ${position.id} already stopped` };
+    }
+
+    if (actionType === "CLOSE_STALL" && position.exitFlags?.didSTALL) {
+      return { allowed: false, reason: `Position ${position.id} already stalled` };
+    }
+
+    return { allowed: true, reason: "OK" };
+  }
+
   private async closePosition(
     symbol: string,
     qty: number,
@@ -777,6 +840,13 @@ class ShortLabEngine {
   ): Promise<void> {
     const position = this.positions.get(symbol);
     if (!position) return;
+
+    const rc = this.requestClose(position, symbol, action, qty);
+    if (!rc.allowed) return;
+
+    if (action === "CLOSE_STOP") {
+      position.status = "CLOSING";
+    }
 
     const closingQty = Math.min(qty, position.qtyRemaining);
     const estimatedNotional = closingQty * markPrice;
@@ -863,12 +933,23 @@ class ShortLabEngine {
     const isFull = position.qtyRemaining <= 0.00001;
 
     if (isFull) {
+      position.qtyRemaining = 0;
+      position.status = "CLOSED";
+      position.closedAt = Date.now();
+      if (!position.exitFlags) position.exitFlags = {};
+      if (action === "CLOSE_STOP") position.exitFlags.didSTOP = true;
+      else if (action === "CLOSE_RUNNER") position.exitFlags.didRUNNER = true;
+      else if (action === "CLOSE_TIME") position.exitFlags.didTIME = true;
       this.positions.delete(symbol);
       await db.delete(shortLabPositions).where(eq(shortLabPositions.symbol, symbol));
-      console.log(`[SHORTLAB] CLOSED ${symbol} | ${action} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
+      console.log(`[SHORTLAB] CLOSED ${symbol} | ${action} [${position.id}] | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
     } else {
+      if (!position.exitFlags) position.exitFlags = {};
+      if (action === "CLOSE_TP1") position.exitFlags.didTP1 = true;
+      else if (action === "CLOSE_TP2") position.exitFlags.didTP2 = true;
+      else if (action === "CLOSE_STALL") position.exitFlags.didSTALL = true;
       await this.savePosition(position);
-      console.log(`[SHORTLAB] PARTIAL ${symbol} | ${action} | qty=${closingQty.toFixed(4)} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
+      console.log(`[SHORTLAB] PARTIAL ${symbol} | ${action} [${position.id}] | qty=${closingQty.toFixed(4)} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
     }
 
     notifyClosePosition({

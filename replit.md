@@ -48,7 +48,17 @@ Shared guardrails for paper trading (InTeL v2 + Short Lab only), ensuring:
 Paper-V2 now uses `getExecutionPrice()` from `server/binance.ts` for all opens/closes, producing real slippage from order book simulation. Both `closePositionPartial` and `closePositionFull` take a `decisionPrice` (mark at time of decision) and compute `fillPrice` via order book, logging both. All slippage values are normalized to absolute values before logging and blacklist checks.
 
 ### Position Status & Exit Flags
-Positions now include `status` ("OPEN"|"CLOSED"), `closedAt` timestamp, and `exitFlags` (didSTOP, didTP1, didTP2, didRUNNER, didOVERHEAT, didSTALL, didDUST). On full close, `qtyRemaining` is set to 0, `status` to "CLOSED", and the appropriate exit flag is set. The `processExitPlan()` guard at entry checks `status === "CLOSED" || exitFlags?.didSTOP` and refuses to process further exits, preventing repeated stop-loss closes for the same position.
+Positions now include `status` ("OPEN"|"CLOSING"|"CLOSED"), `closedAt` timestamp, and `exitFlags` (didSTOP, didTP1, didTP2, didRUNNER, didOVERHEAT, didSTALL, didTIME, didDUST). On full close, `qtyRemaining` is set to 0, `status` to "CLOSED", and the appropriate exit flag is set. The `processExitPlan()` guard at entry checks `status === "CLOSED" || exitFlags?.didSTOP` and refuses to process further exits, preventing repeated stop-loss closes for the same position.
+
+### Unified Close Router (`requestClose()`)
+Both paper-v2 and shortlab have a `requestClose()` method that ALL close paths must pass through before executing. It enforces:
+-   **Terminal state machine**: Blocks if `status != "OPEN"` or `qtyRemaining <= 0`.
+-   **didSTOP blocks all**: If `didSTOP=true`, no further exits allowed.
+-   **STALL once-only**: If `didSTALL=true`, no more STALL exits.
+-   **RUNNER once-only**: `didRUNNER` flag prevents re-firing; shortlab adds 5-bar cooldown.
+-   **Missing positionId**: Blocks and logs `MISSING_POSITION_ID_CLOSE_BLOCKED` if position has no id.
+-   **positionId in reasons**: All close reason strings include `[positionId]` for traceability.
+-   STOP loss sets `status="CLOSING"` immediately before submitting close, then `closePositionFull` sets `status="CLOSED"`, `qtyRemaining=0`, `didSTOP=true`.
 
 ### Structured Trade Logging (`server/guards/tradeLogger.ts`)
 All trade events are logged to `logs/trades.jsonl` with fields including: `schemaVersion` (2), `engineVersion` ("v2"), `entryPrice`, `entryMark`, `partialNotionalUsd`, `tpMovePct`, `expectedProfitUsd`, `estimatedCostUsd`, `slippagePct`, `mark` (decisionMark), `price` (fillPrice), `cashDeltaUsd` (cash flow: negative on OPEN, positive on CLOSE).
