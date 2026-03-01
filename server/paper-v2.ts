@@ -9,7 +9,7 @@ import {
   type InsertPaperV2Position,
   type InsertPaperV2AccountState,
 } from "@shared/schema";
-import { notifyOpenPosition } from "./notify";
+import { notifyOpenPosition, notifyClosePosition } from "./notify";
 import type { 
   Position, 
   Trade, 
@@ -981,6 +981,13 @@ class PaperV2TradingEngine {
 
     console.log(`[PAPER-V2] Partial close ${symbol}: qty=${actualSellQty.toFixed(6)}, decisionMark=${decisionPrice.toFixed(6)}, fillPrice=${fillPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, pnl=${netPnl.toFixed(2)}`);
 
+    notifyClosePosition({
+      strategy: "intel", version: "v2", side: "LONG", symbol,
+      entryPrice: position.entryPrice, exitPrice: fillPrice, size: actualSellQty,
+      pnl: netPnl, reason, closeType: tpLevel || "PARTIAL",
+      timestamp: new Date().toISOString(), tradeId: trade.id, positionId: position.id,
+    }).catch(() => {});
+
     if (position.qtyRemaining <= this.settings.exitPlan.minQty || position.qtyRemaining * fillPrice < PaperV2TradingEngine.MIN_CLOSE_NOTIONAL) {
       await this.closePositionFull(symbol, fillPrice, "Remaining qty/notional below minimum - full exit", indicators);
     }
@@ -1057,6 +1064,13 @@ class PaperV2TradingEngine {
     this.scheduleSave();
     
     console.log(`[PAPER-V2] Full close ${symbol}: qty=${remainingQty.toFixed(6)}, decisionMark=${decisionPrice.toFixed(6)}, fillPrice=${fillPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, pnl=${netPnl.toFixed(2)}`);
+
+    notifyClosePosition({
+      strategy: "intel", version: "v2", side: "LONG", symbol,
+      entryPrice: position.entryPrice, exitPrice: fillPrice, size: remainingQty,
+      pnl: netPnl, reason, closeType: "FULL",
+      timestamp: new Date().toISOString(), tradeId: trade.id, positionId: position.id,
+    }).catch(() => {});
   }
 
   async updateMarkPrices(prices: Map<string, string>): Promise<void> {

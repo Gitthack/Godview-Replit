@@ -18,7 +18,7 @@ import {
 } from "@shared/schema";
 import { canOpen, tryClose, recordOpenResult, recordCloseResult, computeTpMovePct } from "./guards/exitGuard";
 import { logTradeEvent } from "./guards/tradeLogger";
-import { notifyOpenPosition } from "./notify";
+import { notifyOpenPosition, notifyClosePosition } from "./notify";
 
 interface SignalTriggerState {
   lastTriggeredAt: number;
@@ -855,7 +855,9 @@ class ShortLabEngine {
       guardrail: { allowed: true, blockedBy: null, costEstimate: notional * (this.settings.feeRate * 2 + 0.002 * 2), expectedProfit: (position.entryPrice - exitPrice) * closingQty },
     });
 
-    if (position.qtyRemaining <= 0.00001) {
+    const isFull = position.qtyRemaining <= 0.00001;
+
+    if (isFull) {
       this.positions.delete(symbol);
       await db.delete(shortLabPositions).where(eq(shortLabPositions.symbol, symbol));
       console.log(`[SHORTLAB] CLOSED ${symbol} | ${action} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
@@ -863,6 +865,13 @@ class ShortLabEngine {
       await this.savePosition(position);
       console.log(`[SHORTLAB] PARTIAL ${symbol} | ${action} | qty=${closingQty.toFixed(4)} | decisionMark=${markPrice.toFixed(6)}, fillPrice=${exitPrice.toFixed(6)}, slip=${slippagePct.toFixed(3)}%, PnL=$${pnl.toFixed(2)}`);
     }
+
+    notifyClosePosition({
+      strategy: "intel", version: "shortlab", side: "SHORT", symbol,
+      entryPrice: position.entryPrice, exitPrice, size: closingQty,
+      pnl, reason, closeType: isFull ? "FULL" : action.replace("CLOSE_", ""),
+      timestamp: new Date().toISOString(), tradeId: trade.id, positionId: position.id,
+    }).catch(() => {});
 
     this.scheduleSave();
   }
