@@ -52,5 +52,17 @@
     "reason": "Exit slippage 0.549% > 0.5%",
     "expiresAt": 1772591846679,
     "createdAt": 1772419046679
+  },
+  {
+    "symbol": "BANKUSDT",
+    "reason": "Entry slippage 0.808% > 0.3%",
+    "expiresAt": 1772602087239,
+    "createdAt": 1772429287239
+  },
+  {
+    "symbol": "FORMUSDT",
+    "reason": "Entry slippage 0.514% > 0.3%",
+    "expiresAt": 1772604298442,
+    "createdAt": 1772431498442
   }
 ]
