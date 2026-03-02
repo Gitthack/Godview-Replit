@@ -1,23 +1,5 @@
 [
   {
-    "symbol": "GRASSUSDT",
-    "reason": "Exit slippage 9.917% > 0.5%",
-    "expiresAt": 1772439862889,
-    "createdAt": 1772267062889
-  },
-  {
-    "symbol": "INITUSDT",
-    "reason": "Exit slippage 4.583% > 0.5%",
-    "expiresAt": 1772439863209,
-    "createdAt": 1772267063209
-  },
-  {
-    "symbol": "ESPORTSUSDT",
-    "reason": "Exit slippage 2.275% > 0.5%",
-    "expiresAt": 1772439863610,
-    "createdAt": 1772267063610
-  },
-  {
     "symbol": "XNYUSDT",
     "reason": "Exit slippage 0.525% > 0.5%",
     "expiresAt": 1772514062667,
@@ -64,5 +46,11 @@
     "reason": "Entry slippage 0.514% > 0.3%",
     "expiresAt": 1772604298442,
     "createdAt": 1772431498442
+  },
+  {
+    "symbol": "ATAUSDT",
+    "reason": "Entry slippage 0.834% > 0.3%",
+    "expiresAt": 1772614661091,
+    "createdAt": 1772441861091
   }
 ]
