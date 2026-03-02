@@ -40,5 +40,17 @@
     "reason": "Exit slippage 0.506% > 0.5%",
     "expiresAt": 1772558373121,
     "createdAt": 1772385573121
+  },
+  {
+    "symbol": "STABLEUSDT",
+    "reason": "Exit slippage 0.770% > 0.5%",
+    "expiresAt": 1772573291514,
+    "createdAt": 1772400491514
+  },
+  {
+    "symbol": "CYSUSDT",
+    "reason": "Exit slippage 0.549% > 0.5%",
+    "expiresAt": 1772591846679,
+    "createdAt": 1772419046679
   }
 ]
