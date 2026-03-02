@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh, getDataSourceHealth } from "./binance";
+import { getTopMovers, getKlines, getAllMarkPrices, startTopMoversRefresh, getDataSourceHealth, fetchCommodityTicker } from "./binance";
 import { calculateSignal } from "./indicators";
 import { classifyRegime } from "./strategy";
 import { paperEngine } from "./paper";
@@ -147,34 +147,23 @@ export async function registerRoutes(
 
   app.get("/api/commodities", async (req, res) => {
     try {
-      const prices = await getAllMarkPrices();
-      const tickers = await getTopMovers(200);
+      const COMMODITY_SYMBOLS = [
+        { symbol: "PAXGUSDT", name: "Gold (PAXG)", element: "Au" },
+        { symbol: "XAGUSDT",  name: "Silver (XAG)", element: "Ag" },
+      ];
       const commodities: Array<{ symbol: string; name: string; price: number; change24h?: number; element: string }> = [];
-      
-      const goldPriceStr = prices.get("PAXGUSDT");
-      if (goldPriceStr) {
-        const goldTicker = tickers.find(t => t.symbol === "PAXGUSDT");
-        commodities.push({
-          symbol: "PAXGUSDT",
-          name: "Gold (PAXG)",
-          price: parseFloat(goldPriceStr),
-          change24h: goldTicker ? parseFloat(goldTicker.priceChangePercent) : undefined,
-          element: "Au",
-        });
-      }
-      
-      const silverPriceStr = prices.get("XAGUSDT");
-      if (silverPriceStr) {
-        const silverTicker = tickers.find(t => t.symbol === "XAGUSDT");
-        commodities.push({
-          symbol: "XAGUSDT",
-          name: "Silver (XAG)",
-          price: parseFloat(silverPriceStr),
-          change24h: silverTicker ? parseFloat(silverTicker.priceChangePercent) : undefined,
-          element: "Ag",
-        });
-      }
-      
+      await Promise.all(COMMODITY_SYMBOLS.map(async (c) => {
+        const ticker = await fetchCommodityTicker(c.symbol);
+        if (ticker && parseFloat(ticker.lastPrice) > 0) {
+          commodities.push({
+            symbol: c.symbol,
+            name: c.name,
+            price: parseFloat(ticker.lastPrice),
+            change24h: parseFloat(ticker.priceChangePercent),
+            element: c.element,
+          });
+        }
+      }));
       res.json(commodities);
     } catch (err) {
       console.error("Error fetching commodities:", err);

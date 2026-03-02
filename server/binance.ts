@@ -394,6 +394,18 @@ export async function getMarkPrice(symbol: string): Promise<string | null> {
   return prices.get(symbol) || null;
 }
 
+export async function fetchCommodityTicker(symbol: string): Promise<{ lastPrice: string; priceChangePercent: string } | null> {
+  try {
+    const url = `${config.binance.baseUrl}/fapi/v1/ticker/24hr?symbol=${symbol}`;
+    const data = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!data.ok) return null;
+    const json = await data.json() as { lastPrice: string; priceChangePercent: string };
+    return json;
+  } catch {
+    return null;
+  }
+}
+
 let refreshInterval: ReturnType<typeof setInterval> | null = null;
 
 export function startTopMoversRefresh(): void {
